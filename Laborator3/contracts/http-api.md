@@ -1,6 +1,6 @@
 # Contractul HTTP
 
-Clienții și nodurile sursă vorbesc **numai cu proxy-ul** (`:8080`). Proxy-ul este transparent: aceleași rute, statusuri, corpuri și antete ca ale unei replici DW, plus antetele lui (mai jos). Replicile DW nu publică portul de date în afara rețelei Docker.
+Clienții și nodurile sursă vorbesc **numai cu proxy-ul** (`:8080`). Un nod sursă poate publica și prin brokerul din Lab 1; evenimentele sunt descrise în `employee-events.md`, iar `ingest` le scrie tot prin proxy. Proxy-ul este transparent: aceleași rute, statusuri, corpuri și antete ca ale unei replici DW, plus antetele lui (mai jos). Replicile DW nu publică portul de date în afara rețelei Docker.
 
 Testele care fixează contractul: `tests/contract` (aceleași verificări rulate direct pe o replică și prin proxy).
 
@@ -82,6 +82,7 @@ Ordinea paginilor este stabilă cât timp datele nu se schimbă (ordinea token-u
 - Același corp trimis din nou nu schimbă nimic: `200`, `X-Changed: false`, aceeași `version`. De aceea un retry după un răspuns pierdut e sigur.
 - `If-Match: "v3-json"` (sau `"v3"`) aplică scrierea doar dacă versiunea curentă este 3; altfel `412`. Fără `If-Match`, ultima scriere câștigă.
 - Două replici care scriu simultan același angajat nu pierd nicio modificare: fiecare scriere e un compare-and-set în Cassandra (`IF version = ?`, Paxos).
+- `X-Source-Revision: <n>` (lab3-v1.1, trimis de nodurile sursă și de `ingest`): revizia stării la sursă, strict crescătoare per angajat. Un PUT a cărui revizie **nu e mai nouă** decât cea salvată e ignorat: `200`, `X-Stale: true`, `X-Changed: false`, iar corpul e starea curentă. Un mesaj duplicat sau întârziat (broker, retry) nu suprascrie deci o stare mai nouă și nici o modificare a unui client. O valoare care nu e un întreg pozitiv dă `400`. Fără antet, comportamentul e cel de mai sus.
 
 ### POST: patch cu valori absolute
 
@@ -115,6 +116,8 @@ Corpul conține doar câmpurile modificate: `{"salary":15000}` sau `<employee><s
 | `Vary: Accept` | răspuns | JSON și XML sunt intrări separate în cache |
 | `X-Served-By` | răspuns DW | replica care a calculat răspunsul (și pentru un HIT: cea care l-a calculat inițial) |
 | `X-Changed` | răspuns la PUT/POST | `true` dacă s-a creat o versiune nouă |
+| `X-Source-Revision` | cerere PUT | revizia stării la sursă (vezi PUT) |
+| `X-Stale` | răspuns la PUT | `true`: revizia nu era mai nouă decât cea salvată, PUT-ul a fost ignorat |
 | `Idempotent-Replayed` | răspuns la POST | `true` pentru o repetare cu aceeași `Idempotency-Key` |
 
 Antetele adăugate de proxy:
@@ -124,7 +127,7 @@ Antetele adăugate de proxy:
 | `X-Cache` | `HIT`, `MISS`, `BYPASS` (cache oprit, Redis indisponibil, `no-store`, rută necache-uibilă), `INVALIDATE` (scriere) |
 | `X-Upstream` | replica care a răspuns (lipsește la `HIT`) |
 | `X-Attempts` | numărul de încercări (retry) |
-| `X-Outcome: unknown` | o scriere fără răspuns de la DW: poate fi aplicată sau nu (vezi `errors.md`) |
+| `X-Outcome: unknown` | o scriere trimisă la o replică, fără răspuns clar: poate fi aplicată sau nu (vezi `errors.md`). Lipsește dacă scrierea n-a ajuns la nicio replică (`503 no_backend`): atunci sigur nu s-a aplicat |
 | `Age` | la `HIT`: secundele de când e în cache |
 | `Via` | `1.1 pad-proxy` |
 | `X-Client-ID` (cerere) | opțional, identificatorul clientului în registrul proxy-ului |

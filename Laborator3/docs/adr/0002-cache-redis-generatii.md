@@ -42,6 +42,14 @@ Problema 1 apare cu orice schemă „șterge cheia la scriere”: ștergerea se 
 
 **Redis indisponibil.** După prima eroare, Redis e marcat căzut și **nicio cerere nu-l mai apelează**; o singură goroutină îl verifică la 500 ms. Cererile trec direct la DW (`X-Cache: BYPASS`). Invalidările care nu s-au putut scrie sunt reținute și scrise **înainte** ca cache-ul să fie folosit din nou: dacă Redis revine cu datele vechi (partiție de rețea, nu repornire), intrările vechi nu sunt servite (`TestRedisDown_..._LostInvalidationIsReplayed`, `demo-redis-down-001.log`).
 
+**Repornirea proxy-ului** (lab3-v1.1, la recomandarea de după evaluare). Invalidările reținute sunt în memoria procesului. Dacă proxy-ul repornește cât timp Redis e oprit, ele se pierd, iar intrarea veche rămâne în Redis cu contoare care încă se potrivesc. Le-am fi putut persista pe disc, dar fișierul n-ar acoperi și un proxy care cade între commit-ul din DW și invalidarea de după (nu apucă să scrie nimic). Soluția aleasă acoperă ambele cazuri: **un proces nou nu are încredere în nimic din cache**. La pornire incrementează `gen:employees:all` înainte de prima folosire a cache-ului; dacă Redis e oprit, imediat ce revine. Costul: cache-ul e gol după fiecare repornire a proxy-ului. Dovezi: `TestProxyRestartWhileRedisDown_OldEntryIsNotServed` (pică fără această regulă: valoarea veche e servită cu `HIT`) și `demo-proxy-restart-001.log`.
+
+| Variantă pentru repornire | Acoperă repornirea cu Redis oprit | Acoperă căderea între commit și invalidare | Cost |
+|---|---|---|---|
+| doar documentată (limită) | nu | nu | — |
+| invalidările reținute persistate pe disc | da | nu | un fișier, scris la fiecare eșec Redis |
+| **invalidare totală la pornire** (ales) | da | da (pentru proxy-ul care repornește) | cache gol după fiecare repornire |
+
 **Evicție.** Redis rulează cu `maxmemory-policy volatile-lru`: evacuează doar cheile cu TTL (intrările de cache, înregistrările cererilor), **niciodată contoarele** (fără TTL). Cu `allkeys-lru`, un contor evacuat ar reveni la 0 și o intrare veche cu contorul 0 ar redeveni validă.
 
 ## Alternative comparate
@@ -66,5 +74,5 @@ Varianta „o generație pe colecție” a fost implementată prima. Benchmark-u
 ## Limite cunoscute
 
 - O scriere făcută **ocolind proxy-ul** (direct la DW sau în Cassandra) nu invalidează: valoarea veche poate rămâne până la TTL. În Docker, porturile DW nu sunt publicate, tocmai de aceea.
-- Dacă procesul proxy cade între commit-ul în DW și incrementarea de după scriere, intrarea veche poate rămâne până la TTL.
+- Dacă procesul proxy cade între commit-ul în DW și incrementarea de după scriere, intrarea veche rămâne până când proxy-ul repornește (atunci invalidează tot) sau până la TTL. Cu un singur proxy, Docker îl repornește imediat (`restart: unless-stopped`). Cu mai multe replici de proxy, celelalte pot servi valoarea veche până la TTL (30 s).
 - Cu mai multe replici de proxy și o partiție care izolează **doar una** de Redis, celelalte pot servi valoarea veche până când replica izolată își scrie invalidările.

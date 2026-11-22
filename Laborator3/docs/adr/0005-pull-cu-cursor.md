@@ -23,6 +23,7 @@ Remarca primită pe o soluție anterioară: „GET .../deliveries este reîncerc
 | **Pull cu cursor ținut de cititor** (ales) | da, citire pură | se recere la următorul poll | niciuna | DW nu știe de surse |
 | Pull cu lease (coadă: GET închiriază, apoi ack) | **nu**: retry-ul închiriază din nou sau pierde lease-ul (remarca) | livrarea revine după lease, încercări consumate, DLQ | lease-uri, încercări | DW gestionează livrări per cititor |
 | Pull cu lease, făcut cu `POST` (ne-idempotent, fără retry) | nu se reîncearcă | idem, dar fără încercări consumate de proxy | idem | idem |
+| Broker de mesaje (Lab 1) între sursă și DW | pentru direcția sursă → DW: da (ADR 0007, adăugat în lab3-v1.1) | mesajul rămâne în broker | coada `employees.warehouse` | sursa nu cunoaște DW; pull-ul rămâne pentru direcția DW → sursă |
 | PUSH (DW apelează sursa la modificare) | DW trebuie să reîncerce spre sursă | DW trebuie să rețină modificarea până reușește | coadă per sursă | DW cunoaște adresele surselor; sursa trebuie să fie server |
 | Long polling | da, dacă e cu cursor | idem pull | conexiuni ținute deschise | |
 

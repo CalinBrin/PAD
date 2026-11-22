@@ -2,8 +2,9 @@
 # three. QUORUM of one replica is that replica: no tolerance to a node failure
 # (ADR 0001). Use it only when Docker has less than ~6 GB of memory:
 #
-#   docker compose -f docker-compose.yml -f docker-compose.single.yml up --build -d
-#   docker compose -f docker-compose.yml -f docker-compose.single.yml run --rm tests
+#   export COMPOSE_FILE=docker-compose.yml:docker-compose.single.yml     (macOS / Linux)
+#   $env:COMPOSE_FILE = "docker-compose.yml;docker-compose.single.yml"    (Windows PowerShell)
+#   docker compose up --build -d        (and every other command, the scripts included)
 #
 # (needs Docker Compose 2.24 or newer, for !override)
 x-one-node: &one-node

@@ -114,3 +114,48 @@ sequenceDiagram
         S-->>S: aplică doar version > versiunea locală
     end
 ```
+
+## 6. Nod sursă prin brokerul din Lab 1 (lab3-v1.1)
+
+```mermaid
+sequenceDiagram
+    participant S as source-broker
+    participant B as Broker (Lab 1)
+    participant I as ingest
+    participant P as Proxy
+    participant D as Replici + Cassandra
+    S->>B: publish EmployeeUpserted (emp-b-7, revision 2)
+    B-->>S: puback (scris pe disc)
+    B->>I: deliver (tag, attempt=1)
+    I->>P: PUT /employees/emp-b-7, X-Source-Revision: 2
+    P-->>I: 503 (toate replicile oprite)
+    I->>B: nack (tranzitoriu)
+    Note over B: relivrare cu backoff 0,5 s, 1 s, 2 s...
+    B->>I: deliver (attempt=5)
+    I->>P: PUT ..., X-Source-Revision: 2
+    P->>D: PUT (revizia 2 > revizia salvată)
+    D-->>P: 200, X-Changed: true
+    P-->>I: 200
+    I->>B: ack
+    Note over B,I: același mesaj relivrat sau o revizie 1 întârziată:<br/>DW răspunde X-Stale: true, ingest trimite ack, fără efect
+```
+
+## 7. Proxy repornit cât timp Redis e oprit (lab3-v1.1)
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant P1 as Proxy (proces vechi)
+    participant P2 as Proxy (proces nou)
+    participant R as Redis
+    Note over R: oprit
+    C->>P1: PUT /employees/a
+    P1-xR: INCR gen:item:a (eșuează, reținut în memorie)
+    Note over P1: repornire: invalidarea reținută se pierde
+    Note over P2: la pornire: gen:employees:all de incrementat
+    Note over R: pornit, intrarea veche e încă aici
+    C->>P2: GET /employees/a
+    P2->>R: INCR gen:employees:all, apoi MGET
+    R-->>P2: intrarea veche are gen:all vechi: nu se potrivește
+    P2-->>C: MISS, valoarea nouă
+```

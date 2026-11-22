@@ -21,7 +21,7 @@ Corpul unei erori este în formatul cerut:
 | 415 | `unsupported_media_type` | `Content-Type` nici JSON, nici XML | nu | nu |
 | 422 | `idempotency_key_reused` | aceeași `Idempotency-Key` cu alt corp | nu | nu |
 | 500 | `storage_error` | Cassandra a respins **această** cerere (problemă a cererii, nu a nodului) | nu | nu |
-| 503 | `storage_unavailable` | Cassandra indisponibilă sau timeout | **necunoscut** pentru scrieri | da, doar pentru operații idempotente |
+| 503 | `storage_unavailable` | Cassandra indisponibilă (cvorum pierdut) sau timeout; un LWT expirat a cărui soartă nu s-a putut afla (ADR 0001) | **necunoscut** pentru scrieri | da, doar pentru operații idempotente |
 | 503 | `timeout` | `DW_STORE_TIMEOUT` depășit sau clientul a renunțat | nu, dacă s-a oprit înainte de commit | da |
 | 503 | `unavailable` | eșec injectat (`fail=true`) | nu | da |
 
@@ -37,7 +37,7 @@ DW verifică `ctx` înainte de commit: o cerere la care proxy-ul a renunțat în
 | 413 | `body_too_large` | corp > 1 MiB |
 | orice status al DW | (al DW) | proxy-ul îl transmite neschimbat |
 
-**Rezultat necunoscut.** Pentru o scriere care primește 502/503/504 de la proxy, antetul `X-Outcome: unknown` spune că scrierea **poate fi aplicată**. Clientul poate:
+**Rezultat necunoscut.** Pentru o scriere care a ajuns la cel puțin o replică și primește 502/503/504, antetul `X-Outcome: unknown` spune că scrierea **poate fi aplicată**. O scriere care n-a ajuns la nicio replică (`503 no_backend`, toate scoase din rotație) nu are acest antet: sigur nu s-a aplicat. Clientul poate:
 
 - repeta un `PUT` (idempotent: dacă se aplicase, răspunsul e `200`, `X-Changed: false`);
 - repeta un `POST` cu **aceeași** `Idempotency-Key` (se reia răspunsul inițial);

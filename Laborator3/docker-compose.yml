@@ -1,6 +1,6 @@
 # Start:  docker compose up --build -d          (first start: ~3 min, 3 Cassandra nodes)
-#         low memory (< 6 GB for Docker): one Cassandra node instead of three:
-#         docker compose -f docker-compose.yml -f docker-compose.single.yml up --build -d
+#         low memory (< 6 GB for Docker): one Cassandra node instead of three,
+#         see docker-compose.single.yml (COMPOSE_FILE=docker-compose.yml:docker-compose.single.yml)
 # Tests:  docker compose run --rm tests
 # Tools:  docker compose run --rm tools go run ./src/loadgen -url http://proxy:8080 -admin http://proxy:8081 ...
 #

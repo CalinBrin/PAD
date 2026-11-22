@@ -5,43 +5,45 @@
 | `results/*.json` | o rulare de încărcare: latențe (p50, p90, p95, p99, max), throughput, statusuri, `X-Cache`, distribuția pe replici, contoarele proxy-ului (cereri la DW, retry, conexiuni noi/reutilizate) | `scripts/bench.sh` → `loadgen` |
 | `results/summary.csv` | un rând per rulare | idem |
 | `results/summary.md` | tabelul tuturor rulărilor | `loadgen -summarize` |
-| `demo-*.log` | un scenariu de eșec: răspunsurile clientului și logurile tuturor componentelor, filtrate după correlation ID | `scripts/demo.sh` |
+| `demo-*.log` | un scenariu de eșec (11 scenarii): răspunsurile clientului și logurile tuturor componentelor, filtrate după correlation ID | `scripts/demo.sh` (sau `demo.ps1`) |
 
 Explicația scenariilor: `docs/failure-scenarios.md`.
 
-## Măsurătorile
+## Măsurătorile (lab3-v1.1: 3 noduri Cassandra)
 
-Condiții: un MacBook (Apple Silicon, Docker Desktop, 8 GB pentru Docker); toate containerele pe aceeași mașină: Cassandra, Redis, 3 replici DW, proxy și generatorul de încărcare. `loadgen` rulează în rețeaua Docker (serviciul `tools`), cu 16 clienți concurenți, fiecare cu conexiunea lui keep-alive, timp de 20 s. Workload: 50 de angajați, acces Zipf (câțiva angajați „fierbinți”), 98% `GET /employees/{id}`, 2% `PUT` (care invalidează).
+Condiții: un MacBook (Apple Silicon, Docker Desktop, 8 GB pentru Docker). Toate containerele rulează pe aceeași mașină: **3 noduri Cassandra** (RF=3, QUORUM), Redis, 3 replici DW, proxy, brokerul din Lab 1, `ingest`, 3 noduri sursă și generatorul de încărcare. `loadgen` rulează în rețeaua Docker (serviciul `tools`), cu 16 clienți concurenți, fiecare cu conexiunea lui keep-alive, timp de 20 s. Workload: 50 de angajați, acces Zipf (câțiva angajați „fierbinți”), 98% `GET /employees/{id}`, 2% `PUT` (care invalidează).
 
 Eșecurile sunt injectate din afară, în timpul rulării: latență pe portul de administrare al lui dw-2, `docker compose stop dw-2`, `docker compose stop redis`.
 
 | Rulare | Scenariu | Cache | req/s | p50 ms | p95 ms | p99 ms | Cereri la DW / cerere | Erori | Pe replici |
 |---|---|---|---|---|---|---|---|---|---|
-| 01 | sănătos | da | **13 232** | **0,89** | 3,36 | 4,83 | **0,147** | 0 | 12 986 / 12 986 / 12 986 |
-| 02 | sănătos | nu | 10 181 | 1,48 | 2,61 | 3,53 | 1,000 | 0 | 67 881 / 67 882 / 67 882 |
-| 03 | dw-2 lent (+200 ms) | da | **2 899** | 0,14 | 1,70 | 202,78 | 0,078 | 0 | 1 518 / 1 517 / 1 517 |
-| 04 | dw-2 lent (+200 ms) | nu | 232 | 1,78 | 202,91 | 205,76 | 1,004 | 0 | 1 570 / 1 570 / 1 569 |
-| 05 | dw-2 lent, `least_conn` | nu | **7 930** | 1,16 | 2,15 | 3,05 | 1,000 | 0 | 79 271 / **588** / 80 084 |
-| 06 | dw-2 oprit în timpul rulării | da | 13 696 | 0,88 | 3,15 | 4,49 | 0,144 | **0** (9 retry) | 19 658 / 9 / 19 659 |
-| 07 | dw-2 oprit | nu | 10 230 | 1,47 | 2,59 | 3,47 | 1,000 | 0 | 102 316 / 0 / 102 315 |
-| 08 | Redis oprit (cache pornit, indisponibil) | — | 12 859 | 1,14 | 2,06 | 2,66 | 1,000 | 0 | 85 740 × 3 |
-| 09 | sănătos, 500 de angajați, acces uniform | da | 16 801 | 0,77 | 2,13 | 4,94 | 0,045 | 0 | 5 094 × 3 |
+| 01 | sănătos | da | **11 332** | **0,93** | 3,99 | 6,83 | **0,156** | 0 | 11 803 / 11 807 / 11 803 |
+| 02 | sănătos | nu | 8 293 | 1,74 | 3,13 | 4,87 | 1,000 | 0 | 55 305 / 55 302 / 55 305 |
+| 03 | dw-2 lent (+200 ms) | da | **2 916** | 0,15 | 1,99 | 203,08 | 0,077 | 0 | 1 509 / 1 508 / 1 508 |
+| 04 | dw-2 lent (+200 ms) | nu | 230 | 2,02 | 202,96 | 205,34 | 1,006 | 0 | 1 557 / 1 557 / 1 557 |
+| 05 | dw-2 lent, `least_conn` | nu | **6 060** | 1,54 | 2,49 | 4,74 | 1,000 | 0 | 59 947 / **588** / 61 357 |
+| 06 | dw-2 oprit în timpul rulării | da | 11 626 | 0,95 | 3,79 | 6,12 | 0,152 | **0** (14 retry) | 17 724 / 6 / 17 729 |
+| 07 | dw-2 oprit | nu | 8 212 | 1,77 | 3,17 | 4,75 | 1,000 | 0 | 82 145 / 0 / 82 142 |
+| 08 | Redis oprit (cache pornit, indisponibil) | — | 9 724 | 1,49 | 2,58 | 3,87 | 1,000 | 0 | 64 848 × 3 |
+| 09 | sănătos, 500 de angajați, acces uniform | da | 14 668 | 0,85 | 2,51 | 6,71 | 0,046 | 0 | 4 547 × 3 |
 
 ## Ce arată
 
-**Cache vs fără cache, replici sănătoase (01 vs 02).** Cu cache: +30% throughput, p50 de 1,7 ori mai mic. Replicile primesc doar 14,7% din cereri (87% HIT). Coada distribuției (p95/p99) e puțin mai mare cu cache: un MISS face un drum în plus la Redis, iar Redis concurează pe același CPU cu restul. Câștigul principal e **încărcarea DW și Cassandra, de 6,8 ori mai mică**.
+**Cache vs fără cache, replici sănătoase (01 vs 02).** Cu cache: +37% throughput, p50 de 1,9 ori mai mic. Replicile primesc doar 15,6% din cereri (86% HIT). Coada distribuției (p95/p99) e puțin mai mare cu cache: un MISS face un drum în plus la Redis, iar Redis concurează pe același CPU cu restul. Câștigul principal e **încărcarea DW și Cassandra, de 6,4 ori mai mică**.
 
-**Replică lentă (03, 04, 05).** Cu round-robin și fără cache, o treime din cereri așteaptă 200 ms, iar cei 16 clienți ajung blocați aproape tot timpul în ele: 232 req/s. Cache-ul crește throughput-ul de 12,5 ori (2 899 req/s), fiindcă doar MISS-urile mai ajung la replica lentă. p99 rămâne însă 200 ms. **Least-connections** rezolvă problema la rădăcină chiar fără cache (7 930 req/s, p99 3 ms): replica lentă are mereu cereri în curs, așa că nu mai e aleasă (588 din 160 000). Concluzia e în ADR 0003: round-robin pentru replici omogene, `least_conn` când una e degradată.
+**Replică lentă (03, 04, 05).** Cu round-robin și fără cache, o treime din cereri așteaptă 200 ms, iar cei 16 clienți ajung blocați aproape tot timpul în ele: 230 req/s. Cache-ul crește throughput-ul de 12,7 ori (2 916 req/s), fiindcă doar MISS-urile mai ajung la replica lentă. p99 rămâne însă 200 ms. **Least-connections** rezolvă problema la rădăcină chiar fără cache (6 060 req/s, p99 4,7 ms): replica lentă are mereu cereri în curs, așa că nu mai e aleasă (588 din 122 000). Concluzia e în ADR 0003: round-robin pentru replici omogene, `least_conn` când una e degradată.
 
-**Replică oprită în timpul rulării (06, 07).** 0 erori la clienți. Cererile trimise la dw-2 înainte ca health check-ul să-l scoată din rotație (9) au fost reîncercate pe altă replică. Restul s-a împărțit egal pe dw-1 și dw-3.
+**Replică oprită în timpul rulării (06, 07).** 0 erori la clienți. Cele 14 cereri trimise la dw-2 înainte ca health check-ul să-l scoată din rotație au fost reîncercate pe altă replică. Restul s-a împărțit egal pe dw-1 și dw-3.
 
-**Redis oprit (08).** Proxy-ul servește fără cache, fără erori și fără latență în plus (p99 2,7 ms): după prima eroare, nicio cerere nu mai așteaptă Redis. Throughput-ul e mai mare decât la 02 (cache oprit, Redis pornit) din cauza registrului de clienți. Cu Redis pornit, fiecare cerere produce 2 scrieri asincrone în Redis (ADR 0004), iar pe o singură mașină asta consumă CPU comun.
+**Redis oprit (08).** Proxy-ul servește fără cache, fără erori și fără latență în plus (p99 3,9 ms): după prima eroare, nicio cerere nu mai așteaptă Redis. Throughput-ul e mai mare decât la 02 (cache oprit, Redis pornit) din cauza registrului de clienți. Cu Redis pornit, fiecare cerere produce 2 scrieri asincrone în Redis (ADR 0004), iar pe o singură mașină asta consumă CPU comun.
 
-**Acces uniform pe 500 de angajați (09).** Scrierile de 2% se împart pe mai multe chei, iar o scriere invalidează doar angajatul ei și listele. Ca urmare: 97% HIT, 4,5% din cereri ajung la DW.
+**Acces uniform pe 500 de angajați (09).** Scrierile de 2% se împart pe mai multe chei, iar o scriere invalidează doar angajatul ei și listele. Ca urmare: 97% HIT, 4,6% din cereri ajung la DW.
+
+**3 noduri față de 1 nod.** Măsurătorile din `lab3-v1.0` (1 nod, RF=1) dădeau 13 232 req/s cu cache și 10 181 fără. Cu 3 noduri, throughput-ul scade cu 14–19%: o citire QUORUM întreabă 2 replici în loc de una, o scriere LWT face Paxos pe 2 din 3, iar cele 3 JVM-uri Cassandra (~5 GB) concurează pe aceeași mașină cu restul. În schimb, căderea unui nod nu mai oprește datele (`demo-cassandra-node-down-001.log`). Raporturile, adică efectul cache-ului, al lui least-connections și lipsa erorilor, rămân aceleași.
 
 ## Ce a schimbat prima rulare
 
-Prima rulare a benchmark-ului (aceleași scenarii, codul de dinainte de commit-ul `per-employee cache invalidation`) a găsit trei probleme. Toate au fost reparate, iar istoricul git le păstrează:
+Prima rulare a benchmark-ului (lab3-v1.0, 1 nod Cassandra, codul de dinainte de commit-ul `per-employee cache invalidation`) a găsit trei probleme. Toate au fost reparate, iar istoricul git le păstrează. Cifrele „după reparație” sunt ale lab3-v1.0 (1 nod):
 
 | Problemă | Măsurat atunci | După reparație |
 |---|---|---|
@@ -53,8 +55,8 @@ Prima rulare a benchmark-ului (aceleași scenarii, codul de dinainte de commit-u
 
 ```bash
 docker compose up -d --build
-./scripts/bench.sh 20s 16      # ~4 minute; rescrie results/
-./scripts/demo.sh              # ~2 minute; rescrie demo-*.log
+./scripts/bench.sh 20s 16      # ~4 minute; rescrie results/ (Windows: scripts\bench.ps1)
+./scripts/demo.sh              # ~4 minute; rescrie demo-*.log (Windows: scripts\demo.ps1)
 ```
 
 Cifrele absolute depind de mașină. Raporturile (cache / fără cache, round-robin / least-conn) și absența erorilor sunt cele care contează.
