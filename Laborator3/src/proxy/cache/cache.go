@@ -131,6 +131,16 @@ func (r *Redis) flushPending(ctx context.Context) error {
 	return r.Bump(ctx, keys...)
 }
 
+// Invalidate marks counters to be incremented before the cache is used
+// again (in memory: written by the next Lookup).
+func (r *Redis) Invalidate(keys ...string) {
+	r.mu.Lock()
+	for _, k := range keys {
+		r.pending[k] = true
+	}
+	r.mu.Unlock()
+}
+
 // Lookup reads the entry and the counters it depends on in one round trip.
 // It returns the entry only if it is still valid, and always the current
 // counters (to be stored in the entry built from the upstream answer).

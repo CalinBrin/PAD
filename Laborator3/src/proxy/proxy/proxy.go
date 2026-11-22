@@ -103,6 +103,16 @@ func New(cfg Config, pool *balancer.Pool, c *cache.Redis, reg *Registry, log *sl
 			return http.ErrUseLastResponse
 		}}}
 	p.cacheOn.Store(cfg.CacheEnabled && c != nil)
+	if c != nil {
+		// A process that just started does not know the invalidations a
+		// previous run could not write (Redis was down, they were only in its
+		// memory) nor whether it died between a commit in the warehouse and
+		// the invalidation after it. So everything cached before this start is
+		// invalidated: gen:employees:all is incremented before the cache is
+		// used for the first time (and, if Redis is down now, as soon as it is
+		// back). Cost: an empty cache after each proxy restart.
+		c.Invalidate(genAll("employees"))
+	}
 	return p
 }
 

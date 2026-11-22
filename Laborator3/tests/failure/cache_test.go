@@ -155,3 +155,53 @@ func TestRedisDown_ProxyServesWithoutCache_AndLostInvalidationIsReplayed(t *test
 		t.Fatalf("old entry served after Redis came back: salary=%d X-Cache=%s", s, x)
 	}
 }
+
+// Recommendation after the evaluation: if the proxy restarts while Redis is
+// down, the invalidations it kept in memory are lost. A write made then would
+// leave the old entry in Redis with counters that still match. The new proxy
+// process invalidates everything (gen:employees:all) before it uses the cache
+// for the first time, so the old entry is not served.
+func TestProxyRestartWhileRedisDown_OldEntryIsNotServed(t *testing.T) {
+	c := testutil.Start(t, testutil.Options{Replicas: 2, Proxy: proxy.Config{CacheTTL: time.Minute}})
+	c.Seed(t, "a", 100)
+	salaryOf(t, c, nil)
+	if _, x := salaryOf(t, c, nil); x != "HIT" {
+		t.Fatal("expected a cached value")
+	}
+	c.Redis.Close()
+	if r := c.Do(t, "PUT", "/employees/a", map[string]any{"id": "a", "name": "Emp a", "department": "IT", "salary": 200}, nil); r.Status != 200 {
+		t.Fatalf("PUT without Redis: %d", r.Status)
+	}
+	if c.Proxy.Stats.InvalidationErr.Load() == 0 {
+		t.Fatal("the invalidation should have failed (Redis down)")
+	}
+	c.RestartProxy() // the pending invalidations of the old process are lost
+	if err := c.Redis.Restart(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The danger is real: the old entry (salary 100) is still in Redis and its
+	// counters still equal the current ones.
+	raw, err := c.Redis.Get("cache:employees:GET:/employees/a?:json")
+	if err != nil {
+		t.Fatalf("old entry missing: %v", err)
+	}
+	var e cache.Entry
+	_ = json.Unmarshal([]byte(raw), &e)
+	all, _ := c.Redis.Get("gen:employees:all")
+	item, _ := c.Redis.Get("gen:employees:item:a")
+	if all == "" {
+		all = "0"
+	}
+	if fmt.Sprint(e.Gens) != "["+all+" "+item+"]" || !strings.Contains(string(e.Body), `"salary":100`) {
+		t.Fatalf("setup: expected a stale entry still valid by its counters, gens=%v current=[%s %s]", e.Gens, all, item)
+	}
+
+	time.Sleep(100 * time.Millisecond) // fail-fast window of the new process
+	if s, x := salaryOf(t, c, nil); s != 200 {
+		t.Fatalf("stale value served after the proxy restart: salary=%d X-Cache=%s", s, x)
+	}
+	if s, x := salaryOf(t, c, nil); s != 200 || x != "HIT" {
+		t.Fatalf("the cache must work again: salary=%d X-Cache=%s", s, x)
+	}
+}

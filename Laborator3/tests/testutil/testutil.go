@@ -62,6 +62,8 @@ type Cluster struct {
 	Admin   *httptest.Server
 	cancel  context.CancelFunc
 	regDone chan struct{}
+	opts    Options
+	rAddr   string // Redis address (a stopped miniredis does not report it)
 }
 
 // Start builds the cluster and stops it at the end of the test.
@@ -101,45 +103,70 @@ func Start(t testing.TB, o Options) *Cluster {
 		t.Fatal(err)
 	}
 	c.Pool = balancer.NewPool(backends, o.Algorithm)
-	ctx, cancel := context.WithCancel(context.Background())
-	c.cancel = cancel
 	if !o.NoRedis {
 		c.Redis = miniredis.RunT(t)
-		c.Cache = cache.NewRedis(c.Redis.Addr(), 200*time.Millisecond)
-		c.Cache.Backoff = 50 * time.Millisecond
-		c.Reg = proxy.NewRegistry("proxy-test", c.Cache.Client(), logx.Discard())
-		c.regDone = make(chan struct{})
-		go func() { c.Reg.Run(ctx); close(c.regDone) }()
+		c.rAddr = c.Redis.Addr()
 		if !o.Proxy.CacheEnabled {
 			o.Proxy.CacheEnabled = true
 		}
+	}
+	c.opts = o
+	c.startProxy()
+	c.Health = &balancer.HealthChecker{Pool: c.Pool, Timeout: 300 * time.Millisecond, Fall: 2, Rise: 2}
+	t.Cleanup(c.Close)
+	return c
+}
+
+// startProxy starts a proxy process: its Redis client, registry, listener
+// and admin server (the warehouse replicas and Redis are not touched).
+func (c *Cluster) startProxy() {
+	o := c.opts
+	ctx, cancel := context.WithCancel(context.Background())
+	c.cancel = cancel
+	c.Cache, c.regDone = nil, nil
+	if c.Redis != nil {
+		c.Cache = cache.NewRedis(c.rAddr, 200*time.Millisecond)
+		c.Cache.Backoff = 50 * time.Millisecond
+		c.Reg = proxy.NewRegistry("proxy-test", c.Cache.Client(), logx.Discard())
+		done := make(chan struct{})
+		c.regDone = done
+		go func() { c.Reg.Run(ctx); close(done) }()
 	} else {
 		c.Reg = proxy.NewRegistry("proxy-test", nil, logx.Discard())
 	}
 	c.Proxy = proxy.New(o.Proxy, c.Pool, c.Cache, c.Reg, logx.Discard())
-	c.Health = &balancer.HealthChecker{Pool: c.Pool, Timeout: 300 * time.Millisecond, Fall: 2, Rise: 2}
 	c.Server = httptest.NewUnstartedServer(httpx.Middleware(logx.Discard(), c.Proxy))
 	c.Limit = &proxy.LimitListener{Listener: c.Server.Listener, MaxPerClient: o.MaxConnsPerClient, Reg: c.Reg}
 	c.Server.Listener = c.Limit
 	c.Server.Start()
 	c.Admin = httptest.NewServer(c.Proxy.AdminHandler(c.Limit))
-	t.Cleanup(c.Close)
-	return c
 }
 
-// Close stops everything.
-func (c *Cluster) Close() {
+func (c *Cluster) stopProxy() {
 	c.Server.Close()
 	c.Admin.Close()
-	for _, d := range c.DWs {
-		d.Server.Close()
-	}
 	c.cancel()
 	if c.regDone != nil {
 		<-c.regDone
 	}
 	if c.Cache != nil {
 		_ = c.Cache.Close()
+	}
+}
+
+// RestartProxy simulates a crash and restart of the proxy process: the old
+// process and everything it kept in memory (pending invalidations included)
+// are gone; a new process starts with the same configuration and a new URL.
+func (c *Cluster) RestartProxy() {
+	c.stopProxy()
+	c.startProxy()
+}
+
+// Close stops everything.
+func (c *Cluster) Close() {
+	c.stopProxy()
+	for _, d := range c.DWs {
+		d.Server.Close()
 	}
 }
 
