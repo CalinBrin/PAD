@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/gocql/gocql"
@@ -22,7 +23,10 @@ func Schema(keyspace string, rf int) []string {
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s.employees (
 			id text PRIMARY KEY,
 			name text, department text, position text, email text, salary bigint,
-			version bigint, updated_at timestamp, updated_by text)`, keyspace),
+			version bigint, updated_at timestamp, updated_by text, source_rev bigint)`, keyspace),
+		// for a keyspace created by lab3-v1.0 (the error "conflicts with an
+		// existing column" is ignored by Migrate)
+		fmt.Sprintf(`ALTER TABLE %s.employees ADD source_rev bigint`, keyspace),
 		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS employees_updated_at ON %s.employees (updated_at) USING 'sai'`, keyspace),
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s.idempotency (
 			key text PRIMARY KEY, request_hash text, status int, employee text)
@@ -94,17 +98,20 @@ func Migrate(ctx context.Context, cfg CassandraConfig, rf int, logf func(string,
 	defer s.Close()
 	for _, stmt := range Schema(cfg.Keyspace, rf) {
 		if err := s.Query(stmt).WithContext(ctx).Exec(); err != nil {
+			if strings.HasPrefix(stmt, "ALTER") && strings.Contains(err.Error(), "conflicts with an existing column") {
+				continue // column already there
+			}
 			return fmt.Errorf("schema: %w", err)
 		}
 	}
 	return s.AwaitSchemaAgreement(ctx)
 }
 
-const cols = `id, name, department, position, email, salary, version, updated_at, updated_by`
+const cols = `id, name, department, position, email, salary, version, updated_at, updated_by, source_rev`
 
 func scanEmployee(sc interface{ Scan(...any) bool }) (model.Employee, bool) {
 	var e model.Employee
-	ok := sc.Scan(&e.ID, &e.Name, &e.Department, &e.Position, &e.Email, &e.Salary, &e.Version, &e.UpdatedAt, &e.UpdatedBy)
+	ok := sc.Scan(&e.ID, &e.Name, &e.Department, &e.Position, &e.Email, &e.Salary, &e.Version, &e.UpdatedAt, &e.UpdatedBy, &e.SourceRev)
 	e.UpdatedAt = e.UpdatedAt.UTC()
 	return e, ok
 }
@@ -167,12 +174,12 @@ func (c *Cassandra) List(ctx context.Context, offset, limit int) ([]model.Employ
 func (c *Cassandra) CompareAndSet(ctx context.Context, e model.Employee, expected int64) error {
 	var q *gocql.Query
 	if expected == 0 {
-		q = c.s.Query(`INSERT INTO employees (`+cols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) IF NOT EXISTS`,
-			e.ID, e.Name, e.Department, e.Position, e.Email, e.Salary, e.Version, e.UpdatedAt, e.UpdatedBy)
+		q = c.s.Query(`INSERT INTO employees (`+cols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) IF NOT EXISTS`,
+			e.ID, e.Name, e.Department, e.Position, e.Email, e.Salary, e.Version, e.UpdatedAt, e.UpdatedBy, e.SourceRev)
 	} else {
 		q = c.s.Query(`UPDATE employees SET name = ?, department = ?, position = ?, email = ?, salary = ?,
-			version = ?, updated_at = ?, updated_by = ? WHERE id = ? IF version = ?`,
-			e.Name, e.Department, e.Position, e.Email, e.Salary, e.Version, e.UpdatedAt, e.UpdatedBy, e.ID, expected)
+			version = ?, updated_at = ?, updated_by = ?, source_rev = ? WHERE id = ? IF version = ?`,
+			e.Name, e.Department, e.Position, e.Email, e.Salary, e.Version, e.UpdatedAt, e.UpdatedBy, e.SourceRev, e.ID, expected)
 	}
 	applied, err := q.WithContext(ctx).MapScanCAS(map[string]any{})
 	if err != nil {

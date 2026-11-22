@@ -15,9 +15,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
+	"pad-lab3/src/common/brokerx"
 	"pad-lab3/src/common/httpx"
 	"pad-lab3/src/common/logx"
 	"pad-lab3/src/common/model"
@@ -31,6 +33,10 @@ type Config struct {
 	DataDir  string // "" keeps the state in memory only
 	Poll     time.Duration
 	Mutate   time.Duration // 0: never changes its own data
+	// Broker: publish the changes on the message broker of Laboratory 1
+	// (consumed by the ingest service) instead of a direct PUT.
+	Broker *brokerx.Publisher
+	Topic  string // default model.EventsTopic
 }
 
 // State is what the node persists: its employees and the feed cursor.
@@ -38,6 +44,9 @@ type State struct {
 	Cursor       string                    `json:"cursor"`
 	LastModified string                    `json:"last_modified"`
 	Employees    map[string]model.Employee `json:"employees"`
+	// Revisions numbers the states of each own employee (1, 2, 3...); sent
+	// as X-Source-Revision so that an old state never overwrites a newer one.
+	Revisions map[string]int64 `json:"revisions"`
 }
 
 // Node is one source node.
@@ -56,7 +65,7 @@ func New(cfg Config, c *httpx.Client, log *slog.Logger) *Node {
 	if log == nil {
 		log = logx.Discard()
 	}
-	n := &Node{cfg: cfg, c: c, log: log, from: cfg.Name + "@" + host, st: State{Employees: map[string]model.Employee{}}}
+	n := &Node{cfg: cfg, c: c, log: log, from: cfg.Name + "@" + host, st: State{Employees: map[string]model.Employee{}, Revisions: map[string]int64{}}}
 	c.From = n.from
 	return n
 }
@@ -122,6 +131,9 @@ func (n *Node) Load() error {
 	if n.st.Employees == nil {
 		n.st.Employees = map[string]model.Employee{}
 	}
+	if n.st.Revisions == nil {
+		n.st.Revisions = map[string]int64{}
+	}
 	return nil
 }
 
@@ -138,13 +150,35 @@ func (n *Node) save() {
 	}
 }
 
-// Put sends one employee with retry. PUT is idempotent, so a retry after a
-// lost answer is safe: the warehouse answers 200 with changed=false.
-func (n *Node) Put(ctx context.Context, e model.Employee) (model.Employee, error) {
+// revision returns the revision of the employee's state; bump=true starts a
+// new state (a change at the source).
+func (n *Node) revision(id string, bump bool) int64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if bump || n.st.Revisions[id] == 0 {
+		n.st.Revisions[id]++
+	}
+	return n.st.Revisions[id]
+}
+
+// send delivers one state of an employee: on the broker, or with a direct PUT.
+func (n *Node) send(ctx context.Context, e model.Employee, rev int64) error {
+	if n.cfg.Broker != nil {
+		return n.publish(ctx, e, rev)
+	}
+	_, err := n.put(ctx, e, rev)
+	return err
+}
+
+// put sends one employee with retry. PUT is idempotent (and carries the
+// revision), so a retry after a lost answer is safe: the warehouse answers
+// 200 with changed=false.
+func (n *Node) put(ctx context.Context, e model.Employee, rev int64) (model.Employee, error) {
 	var last error
+	hdr := map[string]string{"X-Source-Revision": strconv.FormatInt(rev, 10)}
 	for attempt := 1; attempt <= 6; attempt++ {
 		cctx := logx.WithCorrelationID(ctx, fmt.Sprintf("%s-put-%s-%s", n.cfg.Name, e.ID, logx.NewID()[:6]))
-		resp, err := n.c.Do(cctx, http.MethodPut, "/employees/"+e.ID, e, nil)
+		resp, err := n.c.Do(cctx, http.MethodPut, "/employees/"+e.ID, e, hdr)
 		if err == nil && (resp.Status == http.StatusOK || resp.Status == http.StatusCreated) {
 			var got model.Employee
 			if err := n.c.Decode(resp, &got); err != nil {
@@ -153,9 +187,9 @@ func (n *Node) Put(ctx context.Context, e model.Employee) (model.Employee, error
 			n.mu.Lock()
 			n.st.Employees[got.ID] = got
 			n.mu.Unlock()
-			n.log.Info("employee sent", "event", "employee_put", "id", got.ID, "status", resp.Status,
-				"version", got.Version, "changed", resp.Header.Get("X-Changed"), "upstream", resp.Header.Get("X-Upstream"),
-				"correlation_id", logx.CorrelationID(cctx))
+			n.log.Info("employee sent", "event", "employee_put", "id", got.ID, "status", resp.Status, "revision", rev,
+				"version", got.Version, "changed", resp.Header.Get("X-Changed"), "stale", resp.Header.Get("X-Stale") == "true",
+				"upstream", resp.Header.Get("X-Upstream"), "correlation_id", logx.CorrelationID(cctx))
 			return got, nil
 		}
 		if err == nil {
@@ -176,7 +210,54 @@ func (n *Node) Put(ctx context.Context, e model.Employee) (model.Employee, error
 	return model.Employee{}, last
 }
 
-// Publish sends the initial data: the persisted employees, or the seed.
+// publish puts an EmployeeUpserted event on the broker and returns once the
+// broker stored it (puback). The message id is derived from the employee and
+// the revision: a retry after a lost puback publishes the same id; the
+// consumer (ingest) applies it once thanks to the revision.
+func (n *Node) publish(ctx context.Context, e model.Employee, rev int64) error {
+	e.Version, e.UpdatedAt, e.UpdatedBy = 0, time.Time{}, ""
+	payload, err := json.Marshal(model.EmployeeUpserted{Source: n.from, Revision: rev, Employee: e})
+	if err != nil {
+		return err
+	}
+	m := brokerx.Message{
+		ID:            fmt.Sprintf("%s-%s-r%d", n.cfg.Name, e.ID, rev),
+		Type:          model.EmployeeUpsertedType,
+		Timestamp:     time.Now().UTC(),
+		CorrelationID: fmt.Sprintf("%s-pub-%s-r%d", n.cfg.Name, e.ID, rev),
+		SchemaVersion: 1,
+		Payload:       payload,
+	}
+	var last error
+	for attempt := 1; attempt <= 6; attempt++ {
+		topic := n.cfg.Topic
+		if topic == "" {
+			topic = model.EventsTopic
+		}
+		if last = n.cfg.Broker.Publish(ctx, topic, m); last == nil {
+			n.mu.Lock()
+			cur := n.st.Employees[e.ID]
+			e.Version, e.UpdatedAt, e.UpdatedBy = cur.Version, cur.UpdatedAt, cur.UpdatedBy
+			n.st.Employees[e.ID] = e
+			n.mu.Unlock()
+			n.log.Info("employee published on the broker", "event", "employee_published", "id", e.ID,
+				"revision", rev, "message_id", m.ID, "correlation_id", m.CorrelationID)
+			return nil
+		}
+		n.log.Warn("publish failed, retrying with the same message id", "event", "publish_retry", "id", e.ID,
+			"attempt", attempt, "message_id", m.ID, "error", last)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(200*(1<<attempt)) * time.Millisecond):
+		}
+	}
+	return last
+}
+
+// Publish sends the initial data: the persisted employees, or the seed. A
+// restart re-sends the current states with their current revisions: the
+// warehouse ignores them (not newer), so nothing done meanwhile is undone.
 func (n *Node) Publish(ctx context.Context) error {
 	n.mu.Lock()
 	emps := make([]model.Employee, 0, len(n.st.Employees))
@@ -189,7 +270,7 @@ func (n *Node) Publish(ctx context.Context) error {
 	}
 	sort.Slice(emps, func(i, j int) bool { return emps[i].ID < emps[j].ID })
 	for _, e := range emps {
-		if _, err := n.Put(ctx, e); err != nil {
+		if err := n.send(ctx, e, n.revision(e.ID, false)); err != nil {
 			return err
 		}
 	}
@@ -266,7 +347,7 @@ func (n *Node) MutateOnce(ctx context.Context) error {
 	e := n.st.Employees[ids[rand.IntN(len(ids))]]
 	n.mu.Unlock()
 	e.Salary += 100
-	_, err := n.Put(ctx, e)
+	err := n.send(ctx, e, n.revision(e.ID, true))
 	if err == nil {
 		n.save()
 	}

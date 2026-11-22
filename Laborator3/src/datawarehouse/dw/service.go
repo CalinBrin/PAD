@@ -18,6 +18,8 @@ import (
 var (
 	// ErrPrecondition: If-Match does not match the stored version (HTTP 412).
 	ErrPrecondition = errors.New("precondition failed")
+	// errStale: the source revision is not newer than the stored one.
+	errStale = errors.New("stale source revision")
 	// ErrIdempotencyMismatch: the Idempotency-Key was used for another request (HTTP 422).
 	ErrIdempotencyMismatch = errors.New("idempotency key reused with a different request")
 )
@@ -58,7 +60,8 @@ type WriteResult struct {
 	Created  bool
 	Changed  bool
 	Replayed bool
-	Status   int // HTTP status used for an idempotent replay
+	Stale    bool // ignored: the source revision is not newer than the stored one
+	Status   int  // HTTP status used for an idempotent replay
 }
 
 func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Millisecond) }
@@ -79,11 +82,29 @@ func (s *Service) List(ctx context.Context, offset, limit int) (model.EmployeeLi
 // PUT is idempotent: the same body sent again changes nothing (same version).
 // ifMatch < 0 means no If-Match header.
 func (s *Service) Put(ctx context.Context, in model.Employee, by string, ifMatch int64) (WriteResult, error) {
+	return s.PutRevision(ctx, in, by, ifMatch, 0)
+}
+
+// PutRevision is Put with the revision of the source node (X-Source-Revision,
+// 0 = none). A source numbers the states of each of its employees 1, 2, 3...
+// A PUT whose revision is not newer than the stored one is ignored
+// (Stale): an old state that arrives late (a message redelivered by the
+// broker, a retried request) never overwrites a newer one, nor a client
+// modification made after it.
+func (s *Service) PutRevision(ctx context.Context, in model.Employee, by string, ifMatch, rev int64) (WriteResult, error) {
 	if err := in.Validate(); err != nil {
 		return WriteResult{}, err
 	}
 	return s.write(ctx, in.ID, by, ifMatch, func(cur model.Employee, exists bool) (model.Employee, error) {
-		return in, nil
+		if rev > 0 && exists && cur.SourceRev >= rev {
+			return cur, errStale
+		}
+		next := in
+		next.SourceRev = cur.SourceRev
+		if rev > 0 {
+			next.SourceRev = rev
+		}
+		return next, nil
 	})
 }
 
@@ -146,12 +167,27 @@ func (s *Service) write(ctx context.Context, id, by string, ifMatch int64,
 			return WriteResult{}, ErrPrecondition
 		}
 		next, err := build(cur, exists)
+		if errors.Is(err, errStale) {
+			return WriteResult{Employee: cur, Stale: true}, nil
+		}
 		if err != nil {
 			return WriteResult{}, err
 		}
 		next.ID = id
 		if exists && model.SameContent(cur, next) {
-			return WriteResult{Employee: cur}, nil
+			if next.SourceRev == cur.SourceRev {
+				return WriteResult{Employee: cur}, nil
+			}
+			// same content, newer source revision: remember the revision
+			// (same version), so an older state arriving later is ignored
+			upd := cur
+			upd.SourceRev = next.SourceRev
+			if err := s.store.CompareAndSet(ctx, upd, cur.Version); errors.Is(err, store.ErrConflict) {
+				continue
+			} else if err != nil {
+				return WriteResult{}, err
+			}
+			return WriteResult{Employee: upd}, nil
 		}
 		next.Version = cur.Version + 1
 		next.UpdatedAt = s.now()

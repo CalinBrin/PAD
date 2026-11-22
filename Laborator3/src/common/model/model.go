@@ -24,6 +24,9 @@ type Employee struct {
 	Version    int64     `json:"version" xml:"version"`
 	UpdatedAt  time.Time `json:"updated_at" xml:"updated_at"`
 	UpdatedBy  string    `json:"updated_by" xml:"updated_by"`
+	// SourceRev is the revision given by the source node that wrote the
+	// employee (X-Source-Revision). Internal: not part of the representation.
+	SourceRev int64 `json:"-" xml:"-"`
 }
 
 // EmployeePatch is the body of POST /employees/{id}: only the fields present

@@ -313,3 +313,45 @@ func TestRoundRobinSpreadsTheShareOfAMissingBackendEvenly(t *testing.T) {
 		t.Fatalf("uneven split without dw-2: %v", count)
 	}
 }
+
+// An old state of a source (a broker message redelivered late, a retried
+// request) never overwrites a newer state, nor a client modification.
+func TestSourceRevisionIgnoresOlderAndRedeliveredStates(t *testing.T) {
+	svc := dw.NewService(store.NewMemory(), dw.Config{})
+	ctx := context.Background()
+	put := func(salary, rev int64) dw.WriteResult {
+		r, err := svc.PutRevision(ctx, model.Employee{ID: "a", Name: "A", Salary: salary}, "src", -1, rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	put(100, 1)
+	if r := put(300, 3); !r.Changed || r.Employee.Salary != 300 {
+		t.Fatalf("rev 3 must apply: %+v", r)
+	}
+	if r := put(200, 2); !r.Stale || r.Employee.Salary != 300 {
+		t.Fatalf("rev 2 after rev 3 must be ignored: %+v", r)
+	}
+	if r := put(300, 3); r.Changed || r.Employee.Version != 2 {
+		t.Fatalf("rev 3 redelivered must change nothing: %+v", r)
+	}
+	// a client modifies the employee; the source's rev 3 arrives again
+	s := int64(999)
+	if _, err := svc.Patch(ctx, "a", model.EmployeePatch{Salary: &s}, "client", ""); err != nil {
+		t.Fatal(err)
+	}
+	if r := put(300, 3); !r.Stale || r.Employee.Salary != 999 {
+		t.Fatalf("a redelivered source state must not undo the client modification: %+v", r)
+	}
+	// same content with a newer revision: the revision is remembered
+	if r := put(999, 5); r.Changed || r.Stale {
+		t.Fatalf("same content, rev 5: %+v", r)
+	}
+	if r := put(1, 4); !r.Stale {
+		t.Fatalf("rev 4 after rev 5 (same content) must be ignored: %+v", r)
+	}
+	if r := put(7, 6); !r.Changed || r.Employee.Salary != 7 {
+		t.Fatalf("rev 6 must apply: %+v", r)
+	}
+}

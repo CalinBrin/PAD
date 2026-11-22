@@ -166,6 +166,23 @@ func contract(t *testing.T, base string) {
 		t.Fatalf("PUT /employee/ with the id in the body: %d %s", r.Status, r.Body)
 	}
 
+	// X-Source-Revision: an older revision of the source is ignored (X-Stale)
+	SR := func(rev string) map[string]string {
+		return map[string]string{"Content-Type": "application/json", "From": "src-json@test", "X-Source-Revision": rev}
+	}
+	r = testutil.Raw(t, base, "PUT", "/employees/e-3", `{"name":"Olga","salary":5}`, SR("5"))
+	if r.Status != 200 || r.Header.Get("X-Changed") != "true" {
+		t.Fatalf("PUT rev 5: %d %v %s", r.Status, r.Header, r.Body)
+	}
+	r = testutil.Raw(t, base, "PUT", "/employees/e-3", `{"name":"Olga","salary":4}`, SR("4"))
+	if r.Status != 200 || r.Header.Get("X-Stale") != "true" || r.Header.Get("X-Changed") != "false" ||
+		testutil.Employee(t, r).Salary != 5 {
+		t.Fatalf("PUT rev 4 after rev 5: %d %v %s", r.Status, r.Header, r.Body)
+	}
+	if r = testutil.Raw(t, base, "PUT", "/employees/e-3", `{"name":"Olga"}`, SR("abc")); r.Status != 400 {
+		t.Fatalf("invalid X-Source-Revision: %d", r.Status)
+	}
+
 	// change feed: cursor, then If-Modified-Since
 	r = testutil.Raw(t, base, "GET", "/updates/employees", "", nil)
 	var feed model.ChangeFeed

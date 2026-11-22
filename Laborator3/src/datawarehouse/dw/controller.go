@@ -269,10 +269,20 @@ func (c *Controller) putEmployee(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, r, err)
 		return
 	}
-	res, err := c.svc.Put(r.Context(), in, r.Header.Get("From"), ifMatch)
+	var rev int64
+	if v := r.Header.Get("X-Source-Revision"); v != "" {
+		if rev, err = strconv.ParseInt(v, 10, 64); err != nil || rev <= 0 {
+			c.fail(w, r, fmt.Errorf("%w: X-Source-Revision must be a positive integer", model.ErrInvalid))
+			return
+		}
+	}
+	res, err := c.svc.PutRevision(r.Context(), in, r.Header.Get("From"), ifMatch, rev)
 	if err != nil {
 		c.fail(w, r, err)
 		return
+	}
+	if res.Stale {
+		w.Header().Set("X-Stale", "true")
 	}
 	c.logWrite(r, "PUT", res)
 	// Fault injection: the write is committed, the answer is late.
@@ -318,7 +328,7 @@ func (c *Controller) postEmployee(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) logWrite(r *http.Request, method string, res WriteResult) {
 	c.log.Info("employee written", "event", "employee_written", "method", method, "id", res.Employee.ID,
 		"version", res.Employee.Version, "created", res.Created, "changed", res.Changed, "replayed", res.Replayed,
-		"by", res.Employee.UpdatedBy, "correlation_id", logx.CorrelationID(r.Context()))
+		"stale", res.Stale, "source_rev", res.Employee.SourceRev, "by", res.Employee.UpdatedBy, "correlation_id", logx.CorrelationID(r.Context()))
 }
 
 // updates: GET /updates/employees?since=<cursor> (or If-Modified-Since).
