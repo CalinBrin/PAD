@@ -26,7 +26,11 @@ func cassandra(t *testing.T) *store.Cassandra {
 	cfg := store.CassandraConfig{Hosts: strings.Split(hosts, ","), Keyspace: "pad_lab3_test", Timeout: 5 * time.Second}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	if err := store.Migrate(ctx, cfg, 1, func(string, ...any) {}); err != nil {
+	rf := 1
+	if os.Getenv("CASSANDRA_RF") == "3" {
+		rf = 3
+	}
+	if err := store.Migrate(ctx, cfg, rf, func(string, ...any) {}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := store.OpenCassandra(cfg)
@@ -86,7 +90,12 @@ func TestCassandraStore(t *testing.T) {
 }
 
 // Two services (two warehouse replicas) write the same employee at the same
-// time through Cassandra lightweight transactions: no change is lost.
+// time through Cassandra lightweight transactions (RF=3 in compose): no change
+// is lost and none is applied twice. Under this much contention a Paxos round
+// may time out after it was committed; the store resolves it with a SERIAL
+// read, and when even that cannot tell (a newer write followed), it reports
+// the outcome as unknown instead of retrying blindly. Hence:
+// 1 + changed <= version <= 1 + changed + unknown.
 func TestCassandraConcurrentReplicasLoseNoUpdate(t *testing.T) {
 	c := cassandra(t)
 	ctx := context.Background()
@@ -96,25 +105,30 @@ func TestCassandraConcurrentReplicasLoseNoUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
-	var changed atomic.Int64
+	var changed, unknown atomic.Int64
 	for i := 1; i <= 20; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			s := int64(i)
 			res, err := replicas[i%2].Patch(ctx, id, model.EmployeePatch{Salary: &s}, "t", "")
-			if err != nil {
+			switch {
+			case errors.Is(err, store.ErrUnavailable):
+				unknown.Add(1)
+			case err != nil:
 				t.Error(err)
-				return
-			}
-			if res.Changed {
+			case res.Changed:
 				changed.Add(1)
 			}
 		}(i)
 	}
 	wg.Wait()
 	e, err := c.Get(ctx, id)
-	if err != nil || e.Version != 1+changed.Load() {
-		t.Fatalf("version %d after %d changes (%v)", e.Version, changed.Load(), err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if e.Version < 1+changed.Load() || e.Version > 1+changed.Load()+unknown.Load() {
+		t.Fatalf("version %d after %d changes and %d unknown outcomes", e.Version, changed.Load(), unknown.Load())
+	}
+	t.Logf("version %d, %d changes, %d unknown outcomes", e.Version, changed.Load(), unknown.Load())
 }

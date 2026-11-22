@@ -24,8 +24,8 @@ func Schema(keyspace string, rf int) []string {
 			id text PRIMARY KEY,
 			name text, department text, position text, email text, salary bigint,
 			version bigint, updated_at timestamp, updated_by text, source_rev bigint)`, keyspace),
-		// for a keyspace created by lab3-v1.0 (the error "conflicts with an
-		// existing column" is ignored by Migrate)
+		// for a keyspace created by lab3-v1.0 (Migrate ignores the error
+		// "column already exists")
 		fmt.Sprintf(`ALTER TABLE %s.employees ADD source_rev bigint`, keyspace),
 		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS employees_updated_at ON %s.employees (updated_at) USING 'sai'`, keyspace),
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s.idempotency (
@@ -98,7 +98,8 @@ func Migrate(ctx context.Context, cfg CassandraConfig, rf int, logf func(string,
 	defer s.Close()
 	for _, stmt := range Schema(cfg.Keyspace, rf) {
 		if err := s.Query(stmt).WithContext(ctx).Exec(); err != nil {
-			if strings.HasPrefix(stmt, "ALTER") && strings.Contains(err.Error(), "conflicts with an existing column") {
+			if msg := err.Error(); strings.HasPrefix(stmt, "ALTER") &&
+				(strings.Contains(msg, "already exists") || strings.Contains(msg, "conflicts with an existing column")) {
 				continue // column already there
 			}
 			return fmt.Errorf("schema: %w", err)
@@ -181,14 +182,57 @@ func (c *Cassandra) CompareAndSet(ctx context.Context, e model.Employee, expecte
 			version = ?, updated_at = ?, updated_by = ?, source_rev = ? WHERE id = ? IF version = ?`,
 			e.Name, e.Department, e.Position, e.Email, e.Salary, e.Version, e.UpdatedAt, e.UpdatedBy, e.SourceRev, e.ID, expected)
 	}
-	applied, err := q.WithContext(ctx).MapScanCAS(map[string]any{})
+	// No driver retry for a lightweight transaction: when a Paxos round times
+	// out it may already be committed, and a blind retry would see the new
+	// version, fail its condition and make the caller apply the write a
+	// second time. The outcome is resolved instead (resolveCAS).
+	applied, err := q.WithContext(ctx).RetryPolicy(nil).MapScanCAS(map[string]any{})
 	if err != nil {
+		var wt *gocql.RequestErrWriteTimeout
+		var unknown *gocql.RequestErrCASWriteUnknown
+		if errors.As(err, &wt) || errors.As(err, &unknown) || errors.Is(err, gocql.ErrTimeoutNoResponse) {
+			return c.resolveCAS(ctx, e, expected, err)
+		}
 		return wrap(err)
 	}
 	if !applied {
 		return ErrConflict
 	}
 	return nil
+}
+
+// resolveCAS finds out whether a compare-and-set whose answer was lost was
+// applied (the critical scenario of Lab 2: the operation is done, the answer
+// is lost). A read at SERIAL consistency completes any Paxos round still in
+// progress, so it sees the write if it was (or will be) committed. Our write
+// is recognised by its version, timestamp and author.
+//
+//	ours                    -> nil (applied)
+//	still the old version   -> ErrConflict: certainly not applied; the caller
+//	                           reads again and retries
+//	someone else's, newer   -> ErrUnavailable: ours may have been applied and
+//	                           then overwritten; retrying could apply it twice,
+//	                           so the outcome is reported as unknown (HTTP 503,
+//	                           X-Outcome: unknown at the proxy; a PUT can be
+//	                           repeated safely)
+//	read fails              -> ErrUnavailable: unknown
+func (c *Cassandra) resolveCAS(ctx context.Context, e model.Employee, expected int64, cause error) error {
+	var ver int64
+	var at time.Time
+	var by string
+	err := c.s.Query(`SELECT version, updated_at, updated_by FROM employees WHERE id = ?`, e.ID).
+		Consistency(gocql.Consistency(gocql.Serial)).WithContext(ctx).Scan(&ver, &at, &by)
+	switch {
+	case errors.Is(err, gocql.ErrNotFound) && expected == 0:
+		return ErrConflict // the insert was not applied
+	case err != nil:
+		return fmt.Errorf("%w: outcome unknown: %v (resolving: %v)", ErrUnavailable, cause, err)
+	case ver == e.Version && at.Equal(e.UpdatedAt) && by == e.UpdatedBy:
+		return nil
+	case ver == expected:
+		return ErrConflict
+	}
+	return fmt.Errorf("%w: outcome unknown: %v (a newer write followed)", ErrUnavailable, cause)
 }
 
 func (c *Cassandra) ChangedSince(ctx context.Context, since time.Time, max int) ([]model.Employee, error) {
@@ -243,9 +287,17 @@ func (c *Cassandra) SaveIdempotent(ctx context.Context, key string, rec IdemReco
 		key, rec.RequestHash, rec.Status, body).WithContext(ctx).Exec())
 }
 
+// Ping reads one row of the employees table with the configured consistency
+// (QUORUM): with RF=3 it fails when 2 of the 3 replicas are down, which is
+// exactly when the warehouse can no longer read or write correctly. (A read of
+// system.local would succeed on any live node, quorum or not.)
 func (c *Cassandra) Ping(ctx context.Context) error {
-	var v string
-	return wrap(c.s.Query(`SELECT release_version FROM system.local`).WithContext(ctx).Scan(&v))
+	var id string
+	err := c.s.Query(`SELECT id FROM employees LIMIT 1`).WithContext(ctx).Scan(&id)
+	if errors.Is(err, gocql.ErrNotFound) {
+		return nil // empty table, but the quorum answered
+	}
+	return wrap(err)
 }
 
 func (c *Cassandra) Close() { c.s.Close() }

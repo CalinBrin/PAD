@@ -1,4 +1,6 @@
-# Start:  docker compose up --build -d          (first start: ~1-2 min, Cassandra)
+# Start:  docker compose up --build -d          (first start: ~3 min, 3 Cassandra nodes)
+#         low memory (< 6 GB for Docker): one Cassandra node instead of three:
+#         docker compose -f docker-compose.yml -f docker-compose.single.yml up --build -d
 # Tests:  docker compose run --rm tests
 # Tools:  docker compose run --rm tools go run ./src/loadgen -url http://proxy:8080 -admin http://proxy:8081 ...
 #
@@ -21,7 +23,7 @@ x-dw: &dw
 x-dw-env: &dw-env
   LOG_FORMAT: ${LOG_FORMAT:-text}
   DW_STORE: cassandra
-  CASSANDRA_HOSTS: cassandra
+  CASSANDRA_HOSTS: cassandra-1,cassandra-2,cassandra-3
   CASSANDRA_KEYSPACE: pad_lab3
   CASSANDRA_CONSISTENCY: ${CASSANDRA_CONSISTENCY:-QUORUM}
   DW_LISTEN: ":8000"
@@ -37,20 +39,45 @@ x-source: &source
   depends_on:
     proxy: { condition: service_healthy }
 
+# Cassandra: 3 nodes, keyspace with replication factor 3, QUORUM (2 of 3) for
+# reads and writes, SERIAL for the lightweight transactions: the warehouse
+# keeps working with one node down (ADR 0001, demo-cassandra-node-down-001.log).
+x-cassandra: &cassandra
+  image: cassandra:5.0.2
+  restart: unless-stopped
+  environment: &cassandra-env
+    CASSANDRA_CLUSTER_NAME: pad-lab3
+    CASSANDRA_SEEDS: cassandra-1
+    CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+    CASSANDRA_DC: dc1
+    MAX_HEAP_SIZE: ${CASSANDRA_HEAP:-512M}
+    HEAP_NEWSIZE: 100M
+    # faster start: do not wait for gossip to settle
+    JVM_EXTRA_OPTS: -Dcassandra.skip_wait_for_gossip_to_settle=0
+  healthcheck:
+    # CQL is served only after the node has joined the cluster
+    test: ["CMD-SHELL", "cqlsh -e 'SELECT release_version FROM system.local' > /dev/null 2>&1"]
+    interval: 10s
+    timeout: 15s
+    retries: 30
+    start_period: 40s
+
 services:
-  cassandra:
-    image: cassandra:5.0.2
-    environment:
-      CASSANDRA_CLUSTER_NAME: pad-lab3
-      MAX_HEAP_SIZE: ${CASSANDRA_HEAP:-768M}
-      HEAP_NEWSIZE: 128M
-    volumes: ["cassandra-data:/var/lib/cassandra"]
-    healthcheck:
-      test: ["CMD-SHELL", "cqlsh -e 'SELECT release_version FROM system.local' > /dev/null 2>&1"]
-      interval: 10s
-      timeout: 10s
-      retries: 30
-      start_period: 40s
+  cassandra-1:
+    <<: *cassandra
+    volumes: ["cassandra-1-data:/var/lib/cassandra"]
+  cassandra-2:
+    <<: *cassandra
+    volumes: ["cassandra-2-data:/var/lib/cassandra"]
+    depends_on:
+      cassandra-1: { condition: service_healthy }
+  # the nodes join one at a time: two nodes bootstrapping together get the
+  # same tokens ("Bootstrap Token collision")
+  cassandra-3:
+    <<: *cassandra
+    volumes: ["cassandra-3-data:/var/lib/cassandra"]
+    depends_on:
+      cassandra-2: { condition: service_healthy }
 
   # creates the keyspace and the tables once, then exits
   schema:
@@ -59,11 +86,13 @@ services:
     command: ["-migrate"]
     environment:
       LOG_FORMAT: ${LOG_FORMAT:-text}
-      CASSANDRA_HOSTS: cassandra
+      CASSANDRA_HOSTS: cassandra-1,cassandra-2,cassandra-3
       CASSANDRA_KEYSPACE: pad_lab3
-      CASSANDRA_RF: 1
+      CASSANDRA_RF: ${CASSANDRA_RF:-3}
     depends_on:
-      cassandra: { condition: service_healthy }
+      cassandra-1: { condition: service_healthy }
+      cassandra-2: { condition: service_healthy }
+      cassandra-3: { condition: service_healthy }
     restart: "no"
 
   dw-1:
@@ -159,14 +188,68 @@ services:
       proxy: { condition: service_healthy }
       source-json: { condition: service_started }
 
+  # The message broker of Laboratory 1, built from its own folder. The source
+  # node source-broker publishes on it; ingest writes the events to the
+  # warehouse through the proxy (ADR 0007).
+  broker:
+    build: { context: ../Laborator1, dockerfile: deployment/Dockerfile, args: { SERVICE: src/integration-service } }
+    image: pad-lab1-broker
+    restart: unless-stopped
+    command: ["-listen", ":7000", "-admin", ":8081", "-data", "/data", "-queues", "employees:warehouse",
+              "-ack-timeout", "30s", "-max-attempts", "8", "-retry-base", "500ms"]
+    ports: ["127.0.0.1:8091:8081"]
+    volumes: ["broker-data:/data"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/stats"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  ingest:
+    build: { context: ., dockerfile: deployment/Dockerfile, args: { SERVICE: src/ingest } }
+    image: pad-lab3-ingest
+    restart: unless-stopped
+    environment:
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      BROKER_ADDR: broker:7000
+      PROXY_URL: http://proxy:8080
+      INGEST_NAME: ingest-1
+    depends_on:
+      broker: { condition: service_healthy }
+      proxy: { condition: service_healthy }
+
+  source-broker:
+    <<: *source
+    environment:
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      NODE_NAME: source-broker
+      NODE_FORMAT: json
+      SOURCE_ID_PREFIX: emp-b
+      SOURCE_SEED_COUNT: ${SOURCE_SEED_COUNT:-20}
+      SOURCE_DATA_DIR: /data
+      SOURCE_POLL_INTERVAL: ${SOURCE_POLL_INTERVAL:-2s}
+      SOURCE_MUTATE_INTERVAL: ${SOURCE_MUTATE_INTERVAL:-0}
+      SOURCE_PUBLISH: broker
+      BROKER_ADDR: broker:7000
+      PROXY_URL: http://proxy:8080
+    volumes: ["source-broker-data:/data"]
+    depends_on:
+      proxy: { condition: service_healthy }
+      broker: { condition: service_healthy }
+
   tests:
     build: { context: ., dockerfile: deployment/Dockerfile, target: dev }
     image: pad-lab3-dev
     command: ["go", "test", "-race", "-count=1", "./..."]
     environment:
-      CASSANDRA_HOSTS: cassandra
+      CASSANDRA_HOSTS: cassandra-1,cassandra-2,cassandra-3
+      CASSANDRA_RF: ${CASSANDRA_RF:-3}
+      LAB1_BROKER_ADDR: broker:7000
     depends_on:
-      cassandra: { condition: service_healthy }
+      cassandra-1: { condition: service_healthy }
+      cassandra-2: { condition: service_healthy }
+      cassandra-3: { condition: service_healthy }
+      broker: { condition: service_healthy }
     profiles: ["test"]
 
   # loadgen and client inside the compose network; results written to the host
@@ -177,7 +260,11 @@ services:
     profiles: ["tools"]
 
 volumes:
-  cassandra-data:
+  cassandra-1-data:
+  cassandra-2-data:
+  cassandra-3-data:
+  broker-data:
+  source-broker-data:
   redis-data:
   source-json-data:
   source-xml-data:

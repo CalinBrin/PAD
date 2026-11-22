@@ -1,0 +1,40 @@
+# Low-memory variant: ONE Cassandra node (replication factor 1) instead of
+# three. QUORUM of one replica is that replica: no tolerance to a node failure
+# (ADR 0001). Use it only when Docker has less than ~6 GB of memory:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.single.yml up --build -d
+#   docker compose -f docker-compose.yml -f docker-compose.single.yml run --rm tests
+#
+# (needs Docker Compose 2.24 or newer, for !override)
+x-one-node: &one-node
+  CASSANDRA_HOSTS: cassandra-1
+
+services:
+  cassandra-1:
+    environment:
+      MAX_HEAP_SIZE: ${CASSANDRA_HEAP:-768M}
+    # its own volume: the data of the 3-node cluster (keyspace with RF=3)
+    # cannot be read at QUORUM by one node
+    volumes: !override ["cassandra-single-data:/var/lib/cassandra"]
+  cassandra-2:
+    profiles: ["three-nodes"]
+  cassandra-3:
+    profiles: ["three-nodes"]
+  schema:
+    environment: { <<: *one-node, CASSANDRA_RF: 1 }
+    depends_on: !override
+      cassandra-1: { condition: service_healthy }
+  dw-1:
+    environment: *one-node
+  dw-2:
+    environment: *one-node
+  dw-3:
+    environment: *one-node
+  tests:
+    environment: { <<: *one-node, CASSANDRA_RF: 1 }
+    depends_on: !override
+      cassandra-1: { condition: service_healthy }
+      broker: { condition: service_healthy }
+
+volumes:
+  cassandra-single-data:

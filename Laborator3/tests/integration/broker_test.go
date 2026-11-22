@@ -23,6 +23,13 @@ func brokerSetup(t *testing.T) (*testutil.Cluster, string, string) {
 	c := testutil.Start(t, testutil.Options{Replicas: 3})
 	addr := testutil.Lab1Broker(t)
 	topic := "employees-test-" + logx.NewID()[:8]
+	// declare the queue before anything is published (in compose the broker
+	// declares employees:warehouse at start, with -queues)
+	setup, err := brokerx.Subscribe(context.Background(), addr, topic, "warehouse", "setup", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup.Close()
 	in := ingest.New(ingest.Config{BrokerAddr: addr, Topic: topic, Group: "warehouse", Name: "ingest-test",
 		Backoff: 20 * time.Millisecond}, httpx.NewClient(c.Server.URL, httpx.JSON, 5*time.Second), logx.Discard())
 	ctx, cancel := context.WithCancel(context.Background())
