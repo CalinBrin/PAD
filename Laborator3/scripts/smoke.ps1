@@ -4,10 +4,12 @@
 # The system must be started first: docker compose up --build -d
 param(
     [string]$Proxy = 'http://localhost:8080',
-    [string]$Admin = 'http://127.0.0.1:8081'
+    [string]$Admin = 'http://127.0.0.1:8081',
+    [string]$BrokerAdmin = 'http://127.0.0.1:8091'
 )
 . (Join-Path $PSScriptRoot 'lib.ps1')
 $script:Proxy = $Proxy
+$script:BrokerAdmin = $BrokerAdmin
 
 $ok = 0; $total = 0
 function Check([string]$Name, [bool]$Cond, [string]$Detail = '') {
@@ -77,6 +79,19 @@ $new = [regex]::Match($s.Body, '"conns_new": (\d+)').Groups[1].Value
 Check 'connections to the replicas are reused' ([int64]$reused -gt [int64]$new) ("new=$new reused=$reused")
 $c = Http GET ($Admin + '/proxy/clients')
 Check 'client registry kept in Redis' ($c.Body -match '"source": "redis"') ([regex]::Match($c.Body, '"requests": \d+').Value)
+
+Write-Host '8. Source node through the message broker of Lab 1'
+$b = Http GET "$Proxy/employees/emp-b-001"
+Check 'emp-b-001 written by source-broker (broker -> ingest -> proxy)' ($b.Body -match '"updated_by":"source-broker@') ([regex]::Match($b.Body, '"updated_by":"[^"]*"').Value)
+$q = [regex]::Match(((Http GET ($BrokerAdmin + '/stats')).Body -replace '\s', ''), '"employees\.warehouse":\{[^}]*\}').Value
+Check 'ingest subscribed to employees.warehouse' ($q -match '"consumers":[1-9]') $q
+
+Write-Host '9. Cassandra cluster'
+$up = @(docker compose exec -T cassandra-1 nodetool status 2>$null | Where-Object { $_ -match '^UN' }).Count
+$rfLine = (docker compose exec -T cassandra-1 cqlsh -e "SELECT replication FROM system_schema.keyspaces WHERE keyspace_name='pad_lab3';" 2>$null) -join ' '
+$rf = [regex]::Match($rfLine, "'replication_factor': '(\d+)'").Groups[1].Value
+$quorum = 0; if ($rf) { $quorum = [math]::Floor([int]$rf / 2) + 1 }
+Check 'every replica of the keyspace is up' ($rf -ne '' -and $up -ge [int]$rf) ("nodes up=$up, replication factor=$rf (QUORUM = $quorum)")
 
 Write-Host ''
 if ($ok -eq $total) { Write-Host "All $total checks passed." -ForegroundColor Green; exit 0 }

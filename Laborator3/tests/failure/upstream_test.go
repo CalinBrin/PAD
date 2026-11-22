@@ -223,3 +223,18 @@ func TestRequestErrorDoesNotTakeReplicasOutOfRotation(t *testing.T) {
 		t.Fatalf("the service must still work: %d", r.Status)
 	}
 }
+
+// A write that reached no replica (none in rotation) was certainly not
+// applied: no X-Outcome: unknown, no delayed invalidation. A write sent to a
+// replica that did not answer keeps X-Outcome: unknown.
+func TestWriteNeverSentIsNotAmbiguous(t *testing.T) {
+	c := testutil.Start(t, testutil.Options{Replicas: 2})
+	c.Seed(t, "a", 1)
+	for _, b := range c.Pool.Backends() {
+		b.SetHealthy(false)
+	}
+	r := c.Do(t, "PUT", "/employees/a", map[string]any{"id": "a", "name": "Emp a", "salary": 2}, nil)
+	if r.Status != 503 || r.Header.Get("X-Outcome") != "" || c.Proxy.Stats.DelayedInvalidations.Load() != 0 {
+		t.Fatalf("never sent: status=%d X-Outcome=%q delayed=%d", r.Status, r.Header.Get("X-Outcome"), c.Proxy.Stats.DelayedInvalidations.Load())
+	}
+}

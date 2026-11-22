@@ -6,10 +6,12 @@
 //	  put <id> name=.. salary=..    PUT /employees/<id>
 //	  post <id> field=value ...     POST /employees/<id> (patch, with an Idempotency-Key)
 //	  updates [cursor]              GET /updates/employees?since=
+//	  publish <id> <revision> k=v   EmployeeUpserted on the Lab 1 broker (-broker host:port)
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"pad-lab3/src/common/brokerx"
 	"pad-lab3/src/common/httpx"
 	"pad-lab3/src/common/logx"
 	"pad-lab3/src/common/model"
@@ -26,6 +29,7 @@ import (
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage: client [-url URL] [-format json|xml] [-cid correlation-id] [-key idempotency-key]
   get <id> | list [offset] [limit] | put <id> k=v... | post <id> k=v... | updates [cursor]
+  publish <id> <revision> k=v...   (with -broker host:port: EmployeeUpserted on the Lab 1 broker)
   fields: name department position email salary`)
 	os.Exit(2)
 }
@@ -47,6 +51,7 @@ func main() {
 	format := flag.String("format", "json", "json or xml")
 	cid := flag.String("cid", "", "X-Correlation-ID")
 	key := flag.String("key", "", "Idempotency-Key for post (default: random)")
+	brokerAddr := flag.String("broker", logx.Env("BROKER_ADDR", "localhost:7000"), "Lab 1 broker (publish)")
 	flag.Usage = usage
 	flag.Parse()
 	args := flag.Args()
@@ -131,6 +136,29 @@ func main() {
 			*key = "cli-" + logx.NewID()
 		}
 		resp, err = c.Do(ctx, http.MethodPost, "/employees/"+args[1], p, map[string]string{"Idempotency-Key": *key})
+	case "publish":
+		if len(args) < 3 {
+			usage()
+		}
+		rev, perr := strconv.ParseInt(args[2], 10, 64)
+		m, ferr := fields(args[3:])
+		if perr != nil || ferr != nil {
+			fmt.Fprintln(os.Stderr, "usage: publish <id> <revision> field=value...")
+			os.Exit(2)
+		}
+		e := model.Employee{ID: args[1], Name: m["name"], Department: m["department"], Position: m["position"], Email: m["email"]}
+		e.Salary, _ = strconv.ParseInt(m["salary"], 10, 64)
+		payload, _ := json.Marshal(model.EmployeeUpserted{Source: c.From, Revision: rev, Employee: e})
+		msg := brokerx.Message{ID: fmt.Sprintf("cli-%s-r%d-%s", e.ID, rev, logx.NewID()[:4]), Type: model.EmployeeUpsertedType,
+			Timestamp: time.Now().UTC(), CorrelationID: *cid, SchemaVersion: 1, Payload: payload}
+		pub := &brokerx.Publisher{Addr: *brokerAddr}
+		defer pub.Close()
+		if err := pub.Publish(ctx, model.EventsTopic, msg); err != nil {
+			fmt.Fprintln(os.Stderr, "publish:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("published %s (revision %d) on topic %s, message_id=%s, correlation_id=%s\n", e.ID, rev, model.EventsTopic, msg.ID, *cid)
+		return
 	case "updates":
 		q := "/updates/employees"
 		if len(args) > 1 {

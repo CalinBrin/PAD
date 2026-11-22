@@ -55,6 +55,8 @@ type Redis struct {
 	pending map[string]bool
 	// OnUp is called when Redis is reachable again (logging).
 	OnUp func()
+	// OnFlush is called after pending invalidations were written (logging).
+	OnFlush func(keys []string)
 }
 
 // NewRedis connects lazily to addr (host:port).
@@ -128,7 +130,13 @@ func (r *Redis) flushPending(ctx context.Context) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	return r.Bump(ctx, keys...)
+	if err := r.Bump(ctx, keys...); err != nil {
+		return err
+	}
+	if r.OnFlush != nil {
+		r.OnFlush(keys)
+	}
+	return nil
 }
 
 // Invalidate marks counters to be incremented before the cache is used

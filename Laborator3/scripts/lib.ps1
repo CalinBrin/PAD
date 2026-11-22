@@ -88,7 +88,7 @@ function Reset-Faults { 1..3 | ForEach-Object { Fault $_ 'reset=1' } }
 
 # Logs: the lines of every component since $Since that match $Pattern, by time.
 function Logs([string]$Since, [string]$Pattern) {
-    $lines = docker compose logs --no-color --since $Since proxy dw-1 dw-2 dw-3 source-json source-xml 2>$null
+    $lines = docker compose logs --no-color --since $Since proxy dw-1 dw-2 dw-3 source-json source-xml source-broker ingest broker 2>$null
     $sel = @($lines | Where-Object { $_ -match $Pattern } | ForEach-Object { $_ -replace '^([a-z0-9-]+)-1\s+\|\s', '$1 | ' })
     $sel | Sort-Object { if ($_ -match 'time=(\S+)') { $Matches[1] } else { '' } }
 }
@@ -98,3 +98,26 @@ function Write-Utf8([string]$Path, $Lines) {
 }
 
 function Docker-Quiet { & docker @args 2>&1 | Out-Null }
+
+# Helpers of the scenarios added after the evaluation (lab3-v1.1).
+function Nodes { 1..3 | ForEach-Object { '  cassandra-{0}: {1}' -f $_, ((docker compose ps -a --format '{{.Status}}' "cassandra-$_" 2>$null) -join '') } }
+function Backends {
+    $b = ((Http GET ($script:Admin + '/proxy/stats')).Body -replace '\s', '')
+    ([regex]::Matches($b, '"name":"dw-\d","url":"[^"]*","healthy":(true|false)') | ForEach-Object { $_.Value -replace '"url":"[^"]*",', '' }) -join ' '
+}
+function Wait-Healthy([string[]]$Services) {
+    for ($i = 0; $i -lt 90; $i++) {
+        $all = $true
+        foreach ($svc in $Services) { if (-not ((docker compose ps --format '{{.Status}}' $svc 2>$null) -join '' -match '\(healthy\)')) { $all = $false } }
+        if ($all) { return }
+        Start-Sleep -Seconds 2
+    }
+}
+# Cli: the CLI client inside the compose network (tools service)
+function Invoke-Cli([string]$CliArgs) {
+    docker compose run --rm -T tools sh -c "go build -o /tmp/cli ./src/client && /tmp/cli -url http://proxy:8080 -broker broker:7000 $CliArgs" 2>$null
+}
+function Queue-Stats {
+    $b = ((Http GET ($script:BrokerAdmin + '/stats')).Body -replace '\s', '')
+    [regex]::Match($b, '"employees\.warehouse":\{[^}]*\}').Value
+}

@@ -1,8 +1,8 @@
 {
   "label": "03-slow-cache-on",
   "scenario": "dw-2 lent (+200 ms)",
-  "started": "2026-11-18T20:51:43.076042875Z",
-  "duration_s": 20.19,
+  "started": "2026-11-22T14:20:04.404343423Z",
+  "duration_s": 20.21,
   "concurrency": 16,
   "ids": 50,
   "write_ratio": 0.02,
@@ -10,56 +10,56 @@
   "format": "json",
   "cache_enabled": true,
   "algorithm": "round_robin",
-  "requests": 58551,
-  "ok": 58551,
+  "requests": 58908,
+  "ok": 58908,
   "errors": 0,
   "statuses": {
-    "200": 58551
+    "200": 58908
   },
-  "throughput_rps": 2899.3,
+  "throughput_rps": 2915.5,
   "latency_ms": {
-    "Mean": 5.49,
-    "P50": 0.14,
-    "P90": 0.42,
-    "P95": 1.7,
-    "P99": 202.78,
-    "Max": 209.98
+    "Mean": 5.46,
+    "P50": 0.15,
+    "P90": 0.44,
+    "P95": 1.99,
+    "P99": 203.08,
+    "Max": 213.87
   },
   "read_latency_ms": {
-    "Mean": 3.96,
+    "Mean": 3.95,
     "P50": 0.14,
-    "P90": 0.32,
-    "P95": 1.56,
-    "P99": 202.22,
-    "Max": 209.98
+    "P90": 0.34,
+    "P95": 1.79,
+    "P99": 202.55,
+    "Max": 210.95
   },
   "x_cache": {
-    "HIT": 54019,
-    "INVALIDATE": 1171,
-    "MISS": 3361
+    "HIT": 54415,
+    "INVALIDATE": 1174,
+    "MISS": 3319
   },
   "answered_by_backend": {
-    "dw-1": 1514,
-    "dw-2": 1511,
-    "dw-3": 1507
+    "dw-1": 1503,
+    "dw-2": 1500,
+    "dw-3": 1490
   },
   "client_connections": {
     "new": 16,
-    "reused": 58535
+    "reused": 58892
   },
   "proxy_delta": {
-    "upstream_requests": 4552,
-    "upstream_requests_per_client_request": 0.078,
+    "upstream_requests": 4525,
+    "upstream_requests_per_client_request": 0.077,
     "retries": 0,
     "upstream_errors": 0,
-    "cache_hits": 54019,
-    "cache_misses": 3361,
-    "upstream_conns_new": 8,
-    "upstream_conns_reused": 4544,
+    "cache_hits": 54415,
+    "cache_misses": 3319,
+    "upstream_conns_new": 5,
+    "upstream_conns_reused": 4520,
     "backend_served": {
-      "dw-1": 1518,
-      "dw-2": 1517,
-      "dw-3": 1517
+      "dw-1": 1509,
+      "dw-2": 1508,
+      "dw-3": 1508
     },
     "backends_after": [
       {
@@ -68,8 +68,8 @@
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 82472,
-        "failed": 0
+        "served": 68705,
+        "failed": 5
       },
       {
         "name": "dw-2",
@@ -77,8 +77,8 @@
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 82471,
-        "failed": 0
+        "served": 68704,
+        "failed": 9
       },
       {
         "name": "dw-3",
@@ -86,8 +86,8 @@
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 82471,
-        "failed": 0
+        "served": 68704,
+        "failed": 7
       }
     ]
   }

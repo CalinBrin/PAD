@@ -60,6 +60,17 @@ new=$(printf '%s' "$s" | grep -oE '"conns_new": [0-9]+' | grep -oE '[0-9]+'); re
 [ "$reused" -gt "$new" ]; check "connections to the replicas are reused" $? "new=$new reused=$reused"
 curl -s "$ADMIN/proxy/clients" | grep -q '"source": "redis"'; check "client registry kept in Redis" $?
 
+echo "8. Source node through the message broker of Lab 1"
+b=$(curl -s "$P/employees/emp-b-001")
+printf '%s' "$b" | grep -q '"updated_by":"source-broker@'; check "emp-b-001 written by source-broker (broker -> ingest -> proxy)" $? "$(printf '%s' "$b" | grep -oE '"updated_by":"[^"]*"')"
+q=$(curl -s 127.0.0.1:8091/stats | tr -d ' \n' | grep -oE '"employees\.warehouse":\{[^}]*\}')
+printf '%s' "$q" | grep -q '"consumers":[1-9]'; check "ingest subscribed to employees.warehouse" $? "$q"
+
+echo "9. Cassandra cluster"
+up=$(docker compose exec -T cassandra-1 nodetool status 2>/dev/null | grep -c '^UN')
+rf=$(docker compose exec -T cassandra-1 cqlsh -e "SELECT replication FROM system_schema.keyspaces WHERE keyspace_name='pad_lab3';" 2>/dev/null | grep -oE "'replication_factor': '[0-9]+'" | grep -oE '[0-9]+')
+[ -n "$rf" ] && [ "$up" -ge "$rf" ]; check "every replica of the keyspace is up" $? "nodes up=$up, replication factor=$rf (QUORUM = $(( ${rf:-1} / 2 + 1 )))"
+
 echo
 if [ "$ok" -eq "$total" ]; then echo "${green}All $total checks passed.${off}"; exit 0; fi
 echo "${red}$ok of $total checks passed.${off}"; exit 1

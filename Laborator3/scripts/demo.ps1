@@ -8,10 +8,13 @@
 param(
     [string]$Proxy = 'http://localhost:8080',
     [string]$Admin = 'http://127.0.0.1:8081',
+    [string]$BrokerAdmin = 'http://127.0.0.1:8091',
     [string[]]$DwAdmin = @('http://127.0.0.1:9101', 'http://127.0.0.1:9102', 'http://127.0.0.1:9103')
 )
 . (Join-Path $PSScriptRoot 'lib.ps1')
 $script:Proxy = $Proxy
+$script:Admin = $Admin
+$script:BrokerAdmin = $BrokerAdmin
 # also accept "url1,url2,url3" (pwsh -File passes a list as one string)
 $script:DwAdmin = @($DwAdmin | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $EV = 'docs/evidence'
@@ -186,6 +189,78 @@ $out += @('', '## GET :8081/proxy/stats (conns_new / conns_reused: pool-ul spre 
 $out += (Http GET ($Admin + '/proxy/stats')).Body
 Write-Utf8 "$EV/demo-smart-proxy-001.log" $out
 $out | Select-Object -First 12
+
+# ---------------------------------------------------------------------------
+'9. Cassandra: un nod oprit, apoi doua (RF=3, QUORUM)'
+$S = Now-Iso
+$NC = @{ 'Cache-Control' = 'no-cache' }
+$out = Header 'Cassandra cu 3 noduri, RF=3, QUORUM = 2 din 3: un nod oprit nu opreste serviciul; cu doua oprite datele nu mai pot fi citite corect, iar replicile ies din rotatie' 'correlation_id=demo-cass-001-*; /readyz al replicilor citeste la QUORUM'
+$out += '## Actiuni si raspunsuri (client)'
+$out += Nodes
+$out += Show 'demo-cass-001-1' PUT "/employees/$ID" (Emp 35000)
+$out += ((Now-Iso) + ' docker compose stop cassandra-3'); Docker-Quiet compose stop cassandra-3
+$out += Nodes
+$out += Show 'demo-cass-001-2' GET "/employees/$ID" '' $NC
+$out += Show 'demo-cass-001-3' PUT "/employees/$ID" (Emp 36000)
+$out += Show 'demo-cass-001-4' GET "/employees/$ID" '' $NC
+$out += ((Now-Iso) + ' replici in rotatie: ' + (Backends))
+$out += ((Now-Iso) + ' docker compose stop cassandra-2'); Docker-Quiet compose stop cassandra-2
+Start-Sleep -Seconds 7
+$out += Nodes
+$out += ((Now-Iso) + ' replici in rotatie: ' + (Backends))
+$out += Show 'demo-cass-001-5' GET "/employees/$ID" '' $NC
+$out += Show 'demo-cass-001-6' GET "/employees/$ID"
+$out += Show 'demo-cass-001-7' PUT "/employees/$ID" (Emp 37000)
+$out += ((Now-Iso) + ' docker compose start cassandra-2 cassandra-3'); Docker-Quiet compose start cassandra-2 cassandra-3
+Wait-Healthy @('cassandra-2', 'cassandra-3'); Start-Sleep -Seconds 6
+$out += Nodes
+$out += ((Now-Iso) + ' replici in rotatie: ' + (Backends))
+$out += Show 'demo-cass-001-8' GET "/employees/$ID" '' $NC
+$out += @('', '## Loguri (proxy, replici)')
+$out += Logs $S 'demo-cass-001|backend_down|backend_up'
+Save "$EV/demo-cassandra-node-down-001.log" $out '## Actiuni' '## Loguri'
+
+# ---------------------------------------------------------------------------
+'10. proxy repornit cat timp Redis e oprit (recomandarea dupa evaluare)'
+$S = Now-Iso
+Show 'demo-proxy-restart-001-0' GET "/employees/$ID" | Out-Null
+$out = Header 'Proxy-ul reporneste cat timp Redis e oprit: invalidarile tinute in memorie se pierd; procesul nou invalideaza tot cache-ul inainte de prima folosire' 'correlation_id=demo-proxy-restart-001-*'
+$out += '## Actiuni si raspunsuri (client)'
+$out += Show 'demo-proxy-restart-001-1' GET "/employees/$ID"
+$out += ((Now-Iso) + ' docker compose stop redis'); Docker-Quiet compose stop redis
+$out += Show 'demo-proxy-restart-001-2' PUT "/employees/$ID" (Emp 38000)
+$out += ((Now-Iso) + ' docker compose restart proxy  (invalidarea pierduta era doar in memoria procesului vechi)')
+Docker-Quiet compose restart proxy; Wait-Healthy @('proxy')
+$out += ((Now-Iso) + ' docker compose start redis  (intrarea veche, cu salariul de dinainte de PUT, e inca in Redis)')
+Docker-Quiet compose start redis; Wait-Healthy @('redis'); Start-Sleep -Seconds 2
+$out += Show 'demo-proxy-restart-001-3' GET "/employees/$ID"
+$out += Show 'demo-proxy-restart-001-4' GET "/employees/$ID"
+$out += @('', '## Loguri')
+$out += Logs $S 'demo-proxy-restart-001|invalidation_failed|redis_up|proxy listening|startup_invalidation|pending_invalidations_written'
+Save "$EV/demo-proxy-restart-001.log" $out '## Actiuni' '## Loguri'
+
+# ---------------------------------------------------------------------------
+'11. sursa prin brokerul din Lab 1 (recomandarea dupa evaluare)'
+$S = Now-Iso
+$BID = 'emp-demo-' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$out = Header 'Nod sursa prin brokerul din Lab 1: publicare cat timp toate replicile DW sunt oprite; mesaj duplicat; mesaj vechi intarziat' "topic employees, grupul warehouse (ingest); correlation_id=demo-broker-001-*; angajatul $BID"
+$out += '## Actiuni si raspunsuri'
+$out += ((Now-Iso) + ' docker compose stop dw-1 dw-2 dw-3'); Docker-Quiet compose stop dw-1 dw-2 dw-3
+$out += Invoke-Cli "-cid demo-broker-001-1 publish $BID 1 name=Demo salary=1000"
+Start-Sleep -Seconds 3
+$out += ((Now-Iso) + ' coada employees.warehouse: ' + (Queue-Stats))
+$out += ((Now-Iso) + ' docker compose start dw-1 dw-2 dw-3'); Docker-Quiet compose start dw-1 dw-2 dw-3
+Wait-Healthy @('dw-1', 'dw-2', 'dw-3'); Start-Sleep -Seconds 8
+$out += Show 'demo-broker-001-2' GET "/employees/$BID" '' $NC
+$out += Invoke-Cli "-cid demo-broker-001-3 publish $BID 3 name=Demo salary=3000"
+$out += Invoke-Cli "-cid demo-broker-001-4 publish $BID 3 name=Demo salary=3000"
+$out += Invoke-Cli "-cid demo-broker-001-5 publish $BID 2 name=Demo salary=2000"
+Start-Sleep -Seconds 2
+$out += Show 'demo-broker-001-6' GET "/employees/$BID" '' $NC
+$out += ((Now-Iso) + ' coada employees.warehouse: ' + (Queue-Stats))
+$out += @('', '## Loguri (broker, ingest, proxy, replici)')
+$out += Logs $S "demo-broker-001|$BID"
+Save "$EV/demo-broker-001.log" $out '## Actiuni' '## Loguri'
 
 Reset-Faults
 ''

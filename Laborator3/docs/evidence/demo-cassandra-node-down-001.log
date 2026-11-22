@@ -1,0 +1,68 @@
+# Cassandra cu 3 noduri, RF=3, QUORUM = 2 din 3: un nod oprit nu opreste serviciul; cu doua oprite datele nu mai pot fi citite corect, iar replicile ies din rotatie
+# correlation_id=demo-cass-001-*; /readyz al replicilor citeste la QUORUM
+# generat de scripts/demo.sh la 2026-11-22T14:18:15Z
+
+## Actiuni si raspunsuri (client)
+  cassandra-1: Up 18 minutes (healthy)
+  cassandra-2: Up 2 minutes (healthy)
+  cassandra-3: Up 2 minutes (healthy)
+14:18:16.063  PUT    /employees/emp-j-005         -> HTTP/1.1 200 OK | X-Attempts: 1 X-Cache: INVALIDATE X-Changed: true X-Upstream: dw-3 | "salary":35000
+2026-11-22T14:18:16Z docker compose stop cassandra-3
+  cassandra-1: Up 18 minutes (healthy)
+  cassandra-2: Up 2 minutes (healthy)
+  cassandra-3: Exited (137) Less than a second ago
+14:18:19.462  GET    /employees/emp-j-005         -> HTTP/1.1 200 OK | X-Attempts: 1 X-Cache: MISS X-Upstream: dw-1 | "salary":35000
+14:18:19.497  PUT    /employees/emp-j-005         -> HTTP/1.1 200 OK | X-Attempts: 1 X-Cache: INVALIDATE X-Changed: true X-Upstream: dw-2 | "salary":36000
+14:18:19.528  GET    /employees/emp-j-005         -> HTTP/1.1 200 OK | X-Attempts: 1 X-Cache: MISS X-Upstream: dw-3 | "salary":36000
+2026-11-22T14:18:19Z replici in rotatie: "name":"dw-1","healthy":true "name":"dw-2","healthy":true "name":"dw-3","healthy":true 
+2026-11-22T14:18:19Z docker compose stop cassandra-2
+  cassandra-1: Up 19 minutes (healthy)
+  cassandra-2: Exited (137) 7 seconds ago
+  cassandra-3: Exited (137) 10 seconds ago
+2026-11-22T14:18:29Z replici in rotatie: "name":"dw-1","healthy":false "name":"dw-2","healthy":false "name":"dw-3","healthy":false 
+14:18:30.015  GET    /employees/emp-j-005         -> HTTP/1.1 503 Service Unavailable | X-Attempts: 3 X-Cache: MISS | "code":"no_backend"
+14:18:30.041  GET    /employees/emp-j-005         -> HTTP/1.1 200 OK | Age: 10 X-Cache: HIT | "salary":36000
+14:18:30.160  PUT    /employees/emp-j-005         -> HTTP/1.1 503 Service Unavailable | X-Attempts: 3 X-Cache: INVALIDATE | "code":"no_backend"
+2026-11-22T14:18:30Z docker compose start cassandra-2 cassandra-3
+  cassandra-1: Up 19 minutes (healthy)
+  cassandra-2: Up 18 seconds (healthy)
+  cassandra-3: Up 12 seconds (healthy)
+2026-11-22T14:18:48Z replici in rotatie: "name":"dw-1","healthy":true "name":"dw-2","healthy":true "name":"dw-3","healthy":true 
+14:18:48.796  GET    /employees/emp-j-005         -> HTTP/1.1 200 OK | X-Attempts: 1 X-Cache: MISS X-Upstream: dw-1 | "salary":36000
+
+## Loguri (proxy, replici)
+proxy | time=2026-11-22T14:18:16.035Z level=INFO msg="cache invalidated" component=proxy proxy=proxy-1 event=cache_invalidated keys="[gen:employees:item:emp-j-005 gen:employees:lists]" reason=before_write method=PUT path=/employees/emp-j-005 correlation_id=demo-cass-001-1
+dw-3 | time=2026-11-22T14:18:16.042Z level=INFO msg="employee written" component=dw node=dw-3 event=employee_written method=PUT id=emp-j-005 version=31 created=false changed=true replayed=false stale=false source_rev=1 by=demo-client correlation_id=demo-cass-001-1
+dw-3 | time=2026-11-22T14:18:16.042Z level=INFO msg="http request" component=dw node=dw-3 event=http_request method=PUT path=/employees/emp-j-005 status=200 duration_ms=6 correlation_id=demo-cass-001-1
+proxy | time=2026-11-22T14:18:16.042Z level=INFO msg="cache invalidated" component=proxy proxy=proxy-1 event=cache_invalidated keys="[gen:employees:item:emp-j-005 gen:employees:lists]" reason=after_write method=PUT path=/employees/emp-j-005 correlation_id=demo-cass-001-1
+proxy | time=2026-11-22T14:18:16.042Z level=INFO msg=proxied component=proxy proxy=proxy-1 event=proxied method=PUT path=/employees/emp-j-005 status=200 cache=INVALIDATE backend=dw-3 attempts=1 duration_ms=7 client=192.168.65.1 correlation_id=demo-cass-001-1
+proxy | time=2026-11-22T14:18:16.042Z level=INFO msg="http request" component=proxy proxy=proxy-1 event=http_request method=PUT path=/employees/emp-j-005 status=200 duration_ms=7 correlation_id=demo-cass-001-1
+dw-1 | time=2026-11-22T14:18:19.441Z level=INFO msg="http request" component=dw node=dw-1 event=http_request method=GET path=/employees/emp-j-005 status=200 duration_ms=2 correlation_id=demo-cass-001-2
+proxy | time=2026-11-22T14:18:19.441Z level=INFO msg=proxied component=proxy proxy=proxy-1 event=proxied method=GET path=/employees/emp-j-005 status=200 cache=MISS backend=dw-1 attempts=1 duration_ms=3 client=192.168.65.1 correlation_id=demo-cass-001-2
+proxy | time=2026-11-22T14:18:19.441Z level=INFO msg="http request" component=proxy proxy=proxy-1 event=http_request method=GET path=/employees/emp-j-005 status=200 duration_ms=3 correlation_id=demo-cass-001-2
+proxy | time=2026-11-22T14:18:19.470Z level=INFO msg="cache invalidated" component=proxy proxy=proxy-1 event=cache_invalidated keys="[gen:employees:item:emp-j-005 gen:employees:lists]" reason=before_write method=PUT path=/employees/emp-j-005 correlation_id=demo-cass-001-3
+dw-2 | time=2026-11-22T14:18:19.476Z level=INFO msg="employee written" component=dw node=dw-2 event=employee_written method=PUT id=emp-j-005 version=32 created=false changed=true replayed=false stale=false source_rev=1 by=demo-client correlation_id=demo-cass-001-3
+dw-2 | time=2026-11-22T14:18:19.476Z level=INFO msg="http request" component=dw node=dw-2 event=http_request method=PUT path=/employees/emp-j-005 status=200 duration_ms=6 correlation_id=demo-cass-001-3
+proxy | time=2026-11-22T14:18:19.476Z level=INFO msg="cache invalidated" component=proxy proxy=proxy-1 event=cache_invalidated keys="[gen:employees:item:emp-j-005 gen:employees:lists]" reason=after_write method=PUT path=/employees/emp-j-005 correlation_id=demo-cass-001-3
+proxy | time=2026-11-22T14:18:19.476Z level=INFO msg=proxied component=proxy proxy=proxy-1 event=proxied method=PUT path=/employees/emp-j-005 status=200 cache=INVALIDATE backend=dw-2 attempts=1 duration_ms=6 client=192.168.65.1 correlation_id=demo-cass-001-3
+proxy | time=2026-11-22T14:18:19.476Z level=INFO msg="http request" component=proxy proxy=proxy-1 event=http_request method=PUT path=/employees/emp-j-005 status=200 duration_ms=6 correlation_id=demo-cass-001-3
+dw-3 | time=2026-11-22T14:18:19.507Z level=INFO msg="http request" component=dw node=dw-3 event=http_request method=GET path=/employees/emp-j-005 status=200 duration_ms=2 correlation_id=demo-cass-001-4
+proxy | time=2026-11-22T14:18:19.507Z level=INFO msg=proxied component=proxy proxy=proxy-1 event=proxied method=GET path=/employees/emp-j-005 status=200 cache=MISS backend=dw-3 attempts=1 duration_ms=2 client=192.168.65.1 correlation_id=demo-cass-001-4
+proxy | time=2026-11-22T14:18:19.507Z level=INFO msg="http request" component=proxy proxy=proxy-1 event=http_request method=GET path=/employees/emp-j-005 status=200 duration_ms=2 correlation_id=demo-cass-001-4
+proxy | time=2026-11-22T14:18:23.084Z level=WARN msg="backend removed from rotation (active health check)" component=proxy proxy=proxy-1 event=backend_down backend=dw-3 consecutive_failures=2 error="readyz answered Service Unavailable"
+proxy | time=2026-11-22T14:18:23.084Z level=WARN msg="backend removed from rotation (active health check)" component=proxy proxy=proxy-1 event=backend_down backend=dw-1 consecutive_failures=2 error="readyz answered Service Unavailable"
+proxy | time=2026-11-22T14:18:23.084Z level=WARN msg="backend removed from rotation (active health check)" component=proxy proxy=proxy-1 event=backend_down backend=dw-2 consecutive_failures=2 error="readyz answered Service Unavailable"
+proxy | time=2026-11-22T14:18:29.993Z level=INFO msg=proxied component=proxy proxy=proxy-1 event=proxied method=GET path=/employees/emp-j-005 status=503 cache=MISS backend="" attempts=3 duration_ms=40 client=192.168.65.1 correlation_id=demo-cass-001-5
+proxy | time=2026-11-22T14:18:29.993Z level=INFO msg="http request" component=proxy proxy=proxy-1 event=http_request method=GET path=/employees/emp-j-005 status=503 duration_ms=40 correlation_id=demo-cass-001-5
+proxy | time=2026-11-22T14:18:30.022Z level=INFO msg=proxied component=proxy proxy=proxy-1 event=proxied method=GET path=/employees/emp-j-005 status=200 cache=HIT backend="" attempts=0 duration_ms=0 client=192.168.65.1 correlation_id=demo-cass-001-6
+proxy | time=2026-11-22T14:18:30.022Z level=INFO msg="http request" component=proxy proxy=proxy-1 event=http_request method=GET path=/employees/emp-j-005 status=200 duration_ms=0 correlation_id=demo-cass-001-6
+proxy | time=2026-11-22T14:18:30.049Z level=INFO msg="cache invalidated" component=proxy proxy=proxy-1 event=cache_invalidated keys="[gen:employees:item:emp-j-005 gen:employees:lists]" reason=before_write method=PUT path=/employees/emp-j-005 correlation_id=demo-cass-001-7
+proxy | time=2026-11-22T14:18:30.136Z level=INFO msg="cache invalidated" component=proxy proxy=proxy-1 event=cache_invalidated keys="[gen:employees:item:emp-j-005 gen:employees:lists]" reason=after_write method=PUT path=/employees/emp-j-005 correlation_id=demo-cass-001-7
+proxy | time=2026-11-22T14:18:30.136Z level=INFO msg=proxied component=proxy proxy=proxy-1 event=proxied method=PUT path=/employees/emp-j-005 status=503 cache=INVALIDATE backend="" attempts=3 duration_ms=86 client=192.168.65.1 correlation_id=demo-cass-001-7
+proxy | time=2026-11-22T14:18:30.136Z level=INFO msg="http request" component=proxy proxy=proxy-1 event=http_request method=PUT path=/employees/emp-j-005 status=503 duration_ms=86 correlation_id=demo-cass-001-7
+proxy | time=2026-11-22T14:18:37.081Z level=INFO msg="backend back in rotation (active health check)" component=proxy proxy=proxy-1 event=backend_up backend=dw-1 consecutive_successes=2
+proxy | time=2026-11-22T14:18:37.081Z level=INFO msg="backend back in rotation (active health check)" component=proxy proxy=proxy-1 event=backend_up backend=dw-2 consecutive_successes=2
+proxy | time=2026-11-22T14:18:37.081Z level=INFO msg="backend back in rotation (active health check)" component=proxy proxy=proxy-1 event=backend_up backend=dw-3 consecutive_successes=2
+dw-1 | time=2026-11-22T14:18:48.775Z level=INFO msg="http request" component=dw node=dw-1 event=http_request method=GET path=/employees/emp-j-005 status=200 duration_ms=3 correlation_id=demo-cass-001-8
+proxy | time=2026-11-22T14:18:48.775Z level=INFO msg=proxied component=proxy proxy=proxy-1 event=proxied method=GET path=/employees/emp-j-005 status=200 cache=MISS backend=dw-1 attempts=1 duration_ms=4 client=192.168.65.1 correlation_id=demo-cass-001-8
+proxy | time=2026-11-22T14:18:48.775Z level=INFO msg="http request" component=proxy proxy=proxy-1 event=http_request method=GET path=/employees/emp-j-005 status=200 duration_ms=4 correlation_id=demo-cass-001-8

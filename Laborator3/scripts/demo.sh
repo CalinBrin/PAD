@@ -28,7 +28,7 @@ show() { # cid method path [body]
   printf '%s  %-6s %-28s -> %s | %s| %s\n' "$(ms)" "$m" "$path" "$status" "$hdr" "$sal"
 }
 logs() { # since regex
-  docker compose logs --no-color --since "$1" proxy dw-1 dw-2 dw-3 source-json source-xml 2>/dev/null |
+  docker compose logs --no-color --since "$1" proxy dw-1 dw-2 dw-3 source-json source-xml source-broker ingest broker 2>/dev/null |
     grep -E "$2" | sed -E 's/^([a-z0-9-]+)-1 +\| /\1 | /' | sort -t'=' -k2,2 -s
 }
 emp() { printf '{"id":"%s","name":"Demo Employee","department":"IT","position":"Engineer","email":"demo@example.md","salary":%s}' "$ID" "$1"; }
@@ -190,6 +190,94 @@ f=$EV/demo-smart-proxy-001.log
   echo; echo "## GET :8081/proxy/stats (conns_new / conns_reused: pool-ul spre replici)"
   curl -fsS "$ADMIN/proxy/stats"
 } > "$f"; head -12 "$f"
+
+# helpers for the scenarios added after the evaluation (lab3-v1.1)
+nodes() { for n in 1 2 3; do printf '  cassandra-%s: %s\n' "$n" "$(docker compose ps -a --format '{{.Status}}' cassandra-$n)"; done; }
+backends() { curl -fsS "$ADMIN/proxy/stats" | tr -d ' \n' | grep -oE '"name":"dw-[0-9]","url":"[^"]*","healthy":(true|false)' | sed -E 's/"url":"[^"]*",//' | tr '\n' ' '; echo; }
+wait_healthy() { # services...
+  for _ in $(seq 1 90); do
+    local ok=1; for svc in "$@"; do docker compose ps --format '{{.Status}}' "$svc" | grep -q '(healthy)' || ok=0; done
+    [ $ok -eq 1 ] && return 0; sleep 2
+  done
+}
+cli() { docker compose run --rm -T tools sh -c "go build -o /tmp/cli ./src/client && /tmp/cli -url http://proxy:8080 -broker broker:7000 $*" 2>/dev/null; }
+
+# ---------------------------------------------------------------------------
+echo "9. Cassandra: un nod oprit, apoi doua (RF=3, QUORUM)"
+f=$EV/demo-cassandra-node-down-001.log; S=$(now)
+{
+  header "Cassandra cu 3 noduri, RF=3, QUORUM = 2 din 3: un nod oprit nu opreste serviciul; cu doua oprite datele nu mai pot fi citite corect, iar replicile ies din rotatie" \
+         "correlation_id=demo-cass-001-*; /readyz al replicilor citeste la QUORUM"
+  echo "## Actiuni si raspunsuri (client)"
+  nodes
+  show demo-cass-001-1 PUT /employees/$ID "$(emp 35000)"
+  echo "$(now) docker compose stop cassandra-3"; docker compose stop cassandra-3 >/dev/null 2>&1
+  nodes
+  EXTRA_CURL="-H Cache-Control:no-cache" show demo-cass-001-2 GET /employees/$ID
+  show demo-cass-001-3 PUT /employees/$ID "$(emp 36000)"
+  EXTRA_CURL="-H Cache-Control:no-cache" show demo-cass-001-4 GET /employees/$ID
+  echo "$(now) replici in rotatie: $(backends)"
+  echo "$(now) docker compose stop cassandra-2"; docker compose stop cassandra-2 >/dev/null 2>&1
+  sleep 7
+  nodes
+  echo "$(now) replici in rotatie: $(backends)"
+  EXTRA_CURL="-H Cache-Control:no-cache" show demo-cass-001-5 GET /employees/$ID
+  show demo-cass-001-6 GET /employees/$ID
+  show demo-cass-001-7 PUT /employees/$ID "$(emp 37000)"
+  echo "$(now) docker compose start cassandra-2 cassandra-3"; docker compose start cassandra-2 cassandra-3 >/dev/null 2>&1
+  wait_healthy cassandra-2 cassandra-3; sleep 6
+  nodes
+  echo "$(now) replici in rotatie: $(backends)"
+  EXTRA_CURL="-H Cache-Control:no-cache" show demo-cass-001-8 GET /employees/$ID
+  echo; echo "## Loguri (proxy, replici)"
+  logs "$S" "demo-cass-001|backend_down|backend_up"
+} > "$f"; sed -n '/## Actiuni/,/## Loguri/p' "$f"
+
+# ---------------------------------------------------------------------------
+echo "10. proxy repornit cat timp Redis e oprit (recomandarea dupa evaluare)"
+f=$EV/demo-proxy-restart-001.log; S=$(now)
+show demo-proxy-restart-001-0 GET /employees/$ID >/dev/null
+{
+  header "Proxy-ul reporneste cat timp Redis e oprit: invalidarile tinute in memorie se pierd; procesul nou invalideaza tot cache-ul inainte de prima folosire" \
+         "correlation_id=demo-proxy-restart-001-*"
+  echo "## Actiuni si raspunsuri (client)"
+  show demo-proxy-restart-001-1 GET /employees/$ID
+  echo "$(now) docker compose stop redis"; docker compose stop redis >/dev/null 2>&1
+  show demo-proxy-restart-001-2 PUT /employees/$ID "$(emp 38000)"
+  echo "$(now) docker compose restart proxy  (invalidarea pierduta era doar in memoria procesului vechi)"
+  docker compose restart proxy >/dev/null 2>&1; wait_healthy proxy
+  echo "$(now) docker compose start redis  (intrarea veche, cu salariul de dinainte de PUT, e inca in Redis)"
+  docker compose start redis >/dev/null 2>&1; wait_healthy redis; sleep 2
+  show demo-proxy-restart-001-3 GET /employees/$ID
+  show demo-proxy-restart-001-4 GET /employees/$ID
+  echo; echo "## Loguri"
+  logs "$S" "demo-proxy-restart-001|invalidation_failed|redis_up|proxy listening|startup_invalidation|pending_invalidations_written"
+} > "$f"; sed -n '/## Actiuni/,/## Loguri/p' "$f"
+
+# ---------------------------------------------------------------------------
+echo "11. sursa prin brokerul din Lab 1 (recomandarea dupa evaluare)"
+f=$EV/demo-broker-001.log; S=$(now)
+BID=emp-demo-$(date +%s)
+{
+  header "Nod sursa prin brokerul din Lab 1: publicare cat timp toate replicile DW sunt oprite; mesaj duplicat; mesaj vechi intarziat" \
+         "topic employees, grupul warehouse (ingest); correlation_id=demo-broker-001-*; angajatul $BID"
+  echo "## Actiuni si raspunsuri"
+  echo "$(now) docker compose stop dw-1 dw-2 dw-3"; docker compose stop dw-1 dw-2 dw-3 >/dev/null 2>&1
+  cli -cid demo-broker-001-1 publish $BID 1 name=Demo salary=1000
+  sleep 3
+  echo "$(now) coada employees.warehouse: $(curl -fsS 127.0.0.1:8091/stats | tr -d ' \n' | grep -oE '"employees\.warehouse":\{[^}]*\}')"
+  echo "$(now) docker compose start dw-1 dw-2 dw-3"; docker compose start dw-1 dw-2 dw-3 >/dev/null 2>&1
+  wait_healthy dw-1 dw-2 dw-3; sleep 8
+  EXTRA_CURL="-H Cache-Control:no-cache" show demo-broker-001-2 GET /employees/$BID
+  cli -cid demo-broker-001-3 publish $BID 3 name=Demo salary=3000
+  cli -cid demo-broker-001-4 publish $BID 3 name=Demo salary=3000
+  cli -cid demo-broker-001-5 publish $BID 2 name=Demo salary=2000
+  sleep 2
+  EXTRA_CURL="-H Cache-Control:no-cache" show demo-broker-001-6 GET /employees/$BID
+  echo "$(now) coada employees.warehouse: $(curl -fsS 127.0.0.1:8091/stats | tr -d ' \n' | grep -oE '"employees\.warehouse":\{[^}]*\}')"
+  echo; echo "## Loguri (broker, ingest, proxy, replici)"
+  logs "$S" "demo-broker-001|$BID"
+} > "$f"; sed -n '/## Actiuni/,/## Loguri/p' "$f"
 
 reset_faults
 echo; echo "Dovezile sunt în $EV/demo-*.log"

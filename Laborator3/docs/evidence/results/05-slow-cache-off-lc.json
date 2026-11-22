@@ -1,8 +1,8 @@
 {
   "label": "05-slow-cache-off-lc",
   "scenario": "dw-2 lent (+200 ms), least_conn",
-  "started": "2026-11-18T20:52:24.135860171Z",
-  "duration_s": 20.17,
+  "started": "2026-11-22T14:20:45.55303247Z",
+  "duration_s": 20.11,
   "concurrency": 16,
   "ids": 50,
   "write_ratio": 0.02,
@@ -10,55 +10,55 @@
   "format": "json",
   "cache_enabled": false,
   "algorithm": "least_conn",
-  "requests": 159923,
-  "ok": 159923,
+  "requests": 121861,
+  "ok": 121861,
   "errors": 0,
   "statuses": {
-    "200": 159923
+    "200": 121861
   },
-  "throughput_rps": 7929.9,
+  "throughput_rps": 6059.6,
   "latency_ms": {
-    "Mean": 2,
-    "P50": 1.16,
-    "P90": 1.89,
-    "P95": 2.15,
-    "P99": 3.05,
-    "Max": 207.76
+    "Mean": 2.63,
+    "P50": 1.54,
+    "P90": 2.15,
+    "P95": 2.49,
+    "P99": 4.74,
+    "Max": 210.38
   },
   "read_latency_ms": {
-    "Mean": 1.95,
-    "P50": 1.15,
-    "P90": 1.83,
-    "P95": 2.04,
-    "P99": 2.53,
-    "Max": 205.77
+    "Mean": 2.54,
+    "P50": 1.53,
+    "P90": 2.09,
+    "P95": 2.32,
+    "P99": 2.95,
+    "Max": 205.03
   },
   "x_cache": {
-    "BYPASS": 156722,
-    "INVALIDATE": 3201
+    "BYPASS": 119407,
+    "INVALIDATE": 2454
   },
   "answered_by_backend": {
-    "dw-1": 79261,
+    "dw-1": 59935,
     "dw-2": 588,
-    "dw-3": 80074
+    "dw-3": 61338
   },
   "client_connections": {
     "new": 16,
-    "reused": 159907
+    "reused": 121845
   },
   "proxy_delta": {
-    "upstream_requests": 159943,
+    "upstream_requests": 121892,
     "upstream_requests_per_client_request": 1,
-    "retries": 0,
-    "upstream_errors": 0,
+    "retries": 1,
+    "upstream_errors": 1,
     "cache_hits": 0,
     "cache_misses": 0,
     "upstream_conns_new": 0,
-    "upstream_conns_reused": 159943,
+    "upstream_conns_reused": 121892,
     "backend_served": {
-      "dw-1": 79271,
+      "dw-1": 59947,
       "dw-2": 588,
-      "dw-3": 80084
+      "dw-3": 61357
     },
     "backends_after": [
       {
@@ -67,8 +67,8 @@
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 163313,
-        "failed": 0
+        "served": 130209,
+        "failed": 5
       },
       {
         "name": "dw-2",
@@ -76,8 +76,8 @@
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 84630,
-        "failed": 0
+        "served": 70849,
+        "failed": 9
       },
       {
         "name": "dw-3",
@@ -85,8 +85,8 @@
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 164125,
-        "failed": 0
+        "served": 131618,
+        "failed": 8
       }
     ]
   }

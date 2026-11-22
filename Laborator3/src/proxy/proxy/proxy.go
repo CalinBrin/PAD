@@ -112,6 +112,11 @@ func New(cfg Config, pool *balancer.Pool, c *cache.Redis, reg *Registry, log *sl
 		// used for the first time (and, if Redis is down now, as soon as it is
 		// back). Cost: an empty cache after each proxy restart.
 		c.Invalidate(genAll("employees"))
+		c.OnFlush = func(keys []string) {
+			log.Info("pending invalidations written to Redis", "event", "pending_invalidations_written", "keys", keys)
+		}
+		log.Info("every entry cached before this start will be invalidated before the first use of the cache",
+			"event", "startup_invalidation", "keys", []string{genAll("employees")}, "reason", "startup")
 	}
 	return p
 }
@@ -155,9 +160,12 @@ type result struct {
 	backend  string
 	attempts int
 	err      error
+	sent     bool // at least one attempt reached a replica (else: certainly not applied)
 }
 
-func (r result) ambiguous() bool { return r.err != nil || r.status >= 500 }
+// ambiguous: a write sent to a replica without a clear answer may have been
+// applied. A write never sent (no replica in rotation) was not.
+func (r result) ambiguous() bool { return r.sent && (r.err != nil || r.status >= 500) }
 
 type outcome struct {
 	cache    string
@@ -380,7 +388,9 @@ func (p *Proxy) writeEntry(w http.ResponseWriter, r *http.Request, e cache.Entry
 
 // forward sends the request to a backend, retrying on another backend when
 // that is safe (idempotent request) and useful (no answer, 502, 503, 504).
-func (p *Proxy) forward(ctx context.Context, r *http.Request, body []byte) result {
+func (p *Proxy) forward(ctx context.Context, r *http.Request, body []byte) (out result) {
+	sent := false
+	defer func() { out.sent = sent }()
 	max := p.cfg.MaxAttempts
 	if !idempotent(r) {
 		max = 1
@@ -411,6 +421,7 @@ func (p *Proxy) forward(ctx context.Context, r *http.Request, body []byte) resul
 			continue
 		}
 		tried[b] = true
+		sent = true
 		res := p.attempt(ctx, b, r, body)
 		res.attempts = attempt
 		last = res
@@ -538,8 +549,8 @@ func (p *Proxy) writeResult(w http.ResponseWriter, r *http.Request, res result, 
 		case errors.Is(res.err, context.DeadlineExceeded) || isTimeout(res.err):
 			status, code = http.StatusGatewayTimeout, "upstream_timeout"
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			// a write without answer may have been applied
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && res.sent {
+			// a write sent to a replica without answer may have been applied
 			h.Set("X-Outcome", "unknown")
 		}
 		out.status = status

@@ -1,7 +1,7 @@
 {
   "label": "02-healthy-cache-off",
   "scenario": "3 replici sănătoase",
-  "started": "2026-11-18T20:51:22.694656629Z",
+  "started": "2026-11-22T14:19:43.968798386Z",
   "duration_s": 20,
   "concurrency": 16,
   "ids": 50,
@@ -10,55 +10,55 @@
   "format": "json",
   "cache_enabled": false,
   "algorithm": "round_robin",
-  "requests": 203625,
-  "ok": 203625,
+  "requests": 165880,
+  "ok": 165880,
   "errors": 0,
   "statuses": {
-    "200": 203625
+    "200": 165880
   },
-  "throughput_rps": 10180.5,
+  "throughput_rps": 8292.6,
   "latency_ms": {
-    "Mean": 1.57,
-    "P50": 1.48,
-    "P90": 2.3,
-    "P95": 2.61,
-    "P99": 3.53,
-    "Max": 105.71
+    "Mean": 1.93,
+    "P50": 1.74,
+    "P90": 2.7,
+    "P95": 3.13,
+    "P99": 4.87,
+    "Max": 159.73
   },
   "read_latency_ms": {
-    "Mean": 1.52,
-    "P50": 1.47,
-    "P90": 2.23,
-    "P95": 2.48,
-    "P99": 3.04,
-    "Max": 9.15
+    "Mean": 1.84,
+    "P50": 1.73,
+    "P90": 2.6,
+    "P95": 2.92,
+    "P99": 3.61,
+    "Max": 7.57
   },
   "x_cache": {
-    "BYPASS": 199525,
-    "INVALIDATE": 4100
+    "BYPASS": 162575,
+    "INVALIDATE": 3305
   },
   "answered_by_backend": {
-    "dw-1": 67871,
-    "dw-2": 67877,
-    "dw-3": 67877
+    "dw-1": 55297,
+    "dw-2": 55288,
+    "dw-3": 55295
   },
   "client_connections": {
     "new": 16,
-    "reused": 203609
+    "reused": 165864
   },
   "proxy_delta": {
-    "upstream_requests": 203645,
+    "upstream_requests": 165912,
     "upstream_requests_per_client_request": 1,
-    "retries": 0,
-    "upstream_errors": 0,
+    "retries": 2,
+    "upstream_errors": 2,
     "cache_hits": 0,
     "cache_misses": 0,
-    "upstream_conns_new": 3,
-    "upstream_conns_reused": 203642,
+    "upstream_conns_new": 10,
+    "upstream_conns_reused": 165902,
     "backend_served": {
-      "dw-1": 67881,
-      "dw-2": 67882,
-      "dw-3": 67882
+      "dw-1": 55305,
+      "dw-2": 55302,
+      "dw-3": 55305
     },
     "backends_after": [
       {
@@ -67,8 +67,8 @@
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 80954,
-        "failed": 0
+        "served": 67196,
+        "failed": 5
       },
       {
         "name": "dw-2",
@@ -76,8 +76,8 @@
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 80954,
-        "failed": 0
+        "served": 67196,
+        "failed": 9
       },
       {
         "name": "dw-3",
@@ -85,8 +85,8 @@
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 80954,
-        "failed": 0
+        "served": 67195,
+        "failed": 7
       }
     ]
   }

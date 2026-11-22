@@ -1,6 +1,6 @@
 # Smart proxy: 5 cereri pe o singură conexiune keep-alive; registrul clienților și al cererilor în Redis
 # X-Client-ID: demo-client
-# generat de scripts/demo.sh la 2026-11-18T20:57:35Z
+# generat de scripts/demo.sh la 2026-11-22T14:18:14Z
 
 ## curl: 5 URL-uri, o singură conexiune TCP (num_connects=1 doar la prima)
 http://localhost:8080/employees/emp-j-001 status=200 num_connects=1
@@ -16,12 +16,12 @@ http://localhost:8080/employees?limit=3 status=200 num_connects=0
   "cache": "MISS",
   "client": "192.168.65.1",
   "client_id": "demo-client",
-  "duration_ms": "8",
+  "duration_ms": "35",
   "method": "GET",
   "path": "/employees?limit=3",
   "proxy": "proxy-1",
-  "remote_addr": "192.168.65.1:17918",
-  "started": "2026-11-18T20:57:35.636290885Z",
+  "remote_addr": "192.168.65.1:17632",
+  "started": "2026-11-22T14:18:14.690969469Z",
   "state": "done",
   "status": "200"
 }
@@ -30,53 +30,83 @@ http://localhost:8080/employees?limit=3 status=200 num_connects=0
 {
   "clients": [
     {
-      "client": "172.20.0.10",
+      "client": "172.20.0.11",
+      "open_conns": 0,
+      "conns_total": 3,
+      "conns_rejected": 0,
+      "requests": 52,
+      "first_seen": "2026-11-22T14:01:44.228389053Z",
+      "last_seen": "2026-11-22T14:16:27.683099795Z",
+      "last_path": "PUT /employees/emp-demo-1795356967"
+    },
+    {
+      "client": "172.20.0.12",
+      "open_conns": 1,
+      "conns_total": 3,
+      "conns_rejected": 0,
+      "requests": 482,
+      "first_seen": "2026-11-22T14:01:46.257524804Z",
+      "last_seen": "2026-11-22T14:18:14.259078469Z",
+      "last_path": "GET /updates/employees?since=2026-11-22T14:18:10.28Z"
+    },
+    {
+      "client": "172.20.0.13",
+      "open_conns": 1,
+      "conns_total": 3,
+      "conns_rejected": 0,
+      "requests": 503,
+      "first_seen": "2026-11-22T14:01:44.290976011Z",
+      "last_seen": "2026-11-22T14:18:14.566432136Z",
+      "last_path": "GET /updates/employees?since=2026-11-22T14:18:10.28Z"
+    },
+    {
+      "client": "172.20.0.14",
+      "open_conns": 1,
+      "conns_total": 3,
+      "conns_rejected": 0,
+      "requests": 503,
+      "first_seen": "2026-11-22T14:01:44.371635803Z",
+      "last_seen": "2026-11-22T14:18:14.596185469Z",
+      "last_path": "GET /updates/employees?since=2026-11-22T14:18:10.28Z"
+    },
+    {
+      "client": "172.20.0.15",
+      "open_conns": -1,
+      "conns_total": 126,
+      "conns_rejected": 0,
+      "requests": 134,
+      "first_seen": "2026-11-22T14:12:08.181326633Z",
+      "last_seen": "2026-11-22T14:16:29.801485587Z",
+      "last_path": "GET /employees/emp-demo-1795356967"
+    },
+    {
+      "client": "172.20.0.16",
+      "open_conns": 0,
+      "conns_total": 49,
+      "conns_rejected": 0,
+      "requests": 86640,
+      "first_seen": "2026-11-22T14:16:37.997374008Z",
+      "last_seen": "2026-11-22T14:17:22.016703625Z",
+      "last_path": "GET /employees/bench-384"
+    },
+    {
+      "client": "172.20.0.7",
       "open_conns": 0,
       "conns_total": 16,
       "conns_rejected": 0,
-      "requests": 336584,
-      "first_seen": "2026-11-18T20:53:54.610964797Z",
-      "last_seen": "2026-11-18T20:54:16.247499293Z",
-      "last_path": "GET /employees/bench-154"
-    },
-    {
-      "client": "172.20.0.5",
-      "open_conns": 0,
-      "conns_total": 64,
-      "conns_rejected": 0,
-      "requests": 834217,
-      "first_seen": "2026-11-18T20:46:56.787600631Z",
-      "last_seen": "2026-11-18T20:53:25.234860422Z",
-      "last_path": "GET /employees/bench-046"
-    },
-    {
-      "client": "172.20.0.8",
-      "open_conns": 1,
-      "conns_total": 3,
-      "conns_rejected": 0,
-      "requests": 463,
-      "first_seen": "2026-11-18T20:42:07.326981678Z",
-      "last_seen": "2026-11-18T20:57:35.493884594Z",
-      "last_path": "GET /updates/employees?since=2026-11-18T20:57:31.237Z"
-    },
-    {
-      "client": "172.20.0.9",
-      "open_conns": 1,
-      "conns_total": 3,
-      "conns_rejected": 0,
-      "requests": 464,
-      "first_seen": "2026-11-18T20:42:07.378454344Z",
-      "last_seen": "2026-11-18T20:57:35.510761177Z",
-      "last_path": "GET /updates/employees?since=2026-11-18T20:57:31.237Z"
+      "requests": 42650,
+      "first_seen": "2026-11-22T14:16:57.564358045Z",
+      "last_seen": "2026-11-22T14:17:03.945291423Z",
+      "last_path": "GET /employees/bench-001"
     },
     {
       "client": "192.168.65.1",
       "open_conns": 0,
-      "conns_total": 80,
+      "conns_total": 114,
       "conns_rejected": 0,
-      "requests": 88,
-      "first_seen": "2026-11-18T20:55:32.675204092Z",
-      "last_seen": "2026-11-18T20:57:35.636290885Z",
+      "requests": 123,
+      "first_seen": "2026-11-22T14:01:58.46505517Z",
+      "last_seen": "2026-11-22T14:18:14.690969469Z",
       "last_path": "GET /employees?limit=3"
     }
   ],
@@ -85,28 +115,28 @@ http://localhost:8080/employees?limit=3 status=200 num_connects=0
 
 ## GET :8081/proxy/stats (conns_new / conns_reused: pool-ul spre replici)
 {
-  "requests": 1768307,
+  "requests": 143014,
   "cache": {
     "enabled": true,
     "available": true,
-    "hits": 839005,
-    "misses": 79247,
-    "bypass": 813310,
-    "hit_ratio": 0.9136979826888479,
-    "invalidations": 62222,
+    "hits": 82958,
+    "misses": 6654,
+    "bypass": 49757,
+    "hit_ratio": 0.9257465518010981,
+    "invalidations": 6338,
     "delayed_invalidations": 2,
-    "invalidation_errors": 10450,
-    "redis_errors": 18
+    "invalidation_errors": 540,
+    "redis_errors": 9
   },
   "upstream": {
     "algorithm": "round_robin",
-    "requests": 929321,
-    "retries": 19,
-    "errors": 21,
-    "no_backend": 0,
-    "breaker_opened": 3,
-    "conns_new": 30,
-    "conns_reused": 929282,
+    "requests": 60053,
+    "retries": 69,
+    "errors": 25,
+    "no_backend": 72,
+    "breaker_opened": 6,
+    "conns_new": 19,
+    "conns_reused": 60018,
     "backends": [
       {
         "name": "dw-1",
@@ -114,8 +144,8 @@ http://localhost:8080/employees?limit=3 status=200 num_connects=0
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 376385,
-        "failed": 8
+        "served": 24303,
+        "failed": 10
       },
       {
         "name": "dw-2",
@@ -123,8 +153,8 @@ http://localhost:8080/employees?limit=3 status=200 num_connects=0
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 175735,
-        "failed": 11
+        "served": 10886,
+        "failed": 8
       },
       {
         "name": "dw-3",
@@ -132,13 +162,13 @@ http://localhost:8080/employees?limit=3 status=200 num_connects=0
         "healthy": true,
         "breaker": "closed",
         "inflight": 0,
-        "served": 377201,
-        "failed": 2
+        "served": 24864,
+        "failed": 7
       }
     ]
   },
   "clients": {
-    "open_conns": 2,
-    "registry_dropped_events": 505794
+    "open_conns": 3,
+    "registry_dropped_events": 17474
   }
 }
