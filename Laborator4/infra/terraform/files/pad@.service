@@ -2,6 +2,7 @@
 # /etc/pad/<service>.env holds the binary (PAD_BIN), its arguments (PAD_ARGS)
 # and the environment of the service; /opt/pad/current is the installed
 # release (pad-deploy). Logs: journalctl -u pad@<service>.
+# Shipped in every release (deploy/) and installed by pad-deploy.
 [Unit]
 Description=PAD Lab 4 service %i
 Wants=network-online.target
@@ -12,7 +13,9 @@ ConditionPathExists=/opt/pad/current/bin
 User=pad
 Group=pad
 EnvironmentFile=/etc/pad/%i.env
-ExecStart=/opt/pad/current/bin/${PAD_BIN} $PAD_ARGS
+# systemd does not expand variables in the program path: the shell does
+# ($$ is a literal $ for systemd)
+ExecStart=/bin/sh -c 'exec /opt/pad/current/bin/$${PAD_BIN} $${PAD_ARGS}'
 Restart=always
 RestartSec=2
 # /var/lib/pad/%i, owned by the service user (broker log, source node data)

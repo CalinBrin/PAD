@@ -42,9 +42,17 @@ try {
     Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue
 }
 [System.IO.File]::WriteAllText((Join-Path $Stage 'RELEASE'), "$Release`n", (New-Object System.Text.UTF8Encoding($false)))
+# the systemd unit and the deploy script travel with the release (pad-deploy
+# installs them); LF line endings for Linux whatever the Git checkout did
+$deploy = Join-Path $Stage 'deploy'
+New-Item -ItemType Directory $deploy | Out-Null
+foreach ($f in @('pad@.service', 'pad-deploy.sh')) {
+    $text = [System.IO.File]::ReadAllText((Join-Path $Lab "infra/terraform/files/$f")) -replace "`r`n", "`n"
+    [System.IO.File]::WriteAllText((Join-Path $deploy $f), $text, (New-Object System.Text.UTF8Encoding($false)))
+}
 
 $Art = 'pad-linux-arm64.tar.gz'
-& tar -czf (Join-Path $Out $Art) -C $Stage bin RELEASE
+& tar -czf (Join-Path $Out $Art) -C $Stage bin deploy RELEASE
 if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
 $hash = (Get-FileHash -Algorithm SHA256 (Join-Path $Out $Art)).Hash.ToLower()
 [System.IO.File]::WriteAllText((Join-Path $Out "$Art.sha256"), "$hash  $Art`n", (New-Object System.Text.UTF8Encoding($false)))

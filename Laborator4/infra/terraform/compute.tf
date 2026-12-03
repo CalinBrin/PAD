@@ -142,6 +142,9 @@ resource "aws_instance" "node" {
   tags = { Name = "${var.project}-${each.key}", Node = each.key }
 
   lifecycle {
-    ignore_changes = [ami] # a newer AMI does not replace running instances
+    # user_data runs at the first boot only; later changes of the unit and of
+    # pad-deploy reach the instances with each release (deploy/ in the archive),
+    # and a newer AMI does not replace running instances
+    ignore_changes = [ami, user_data]
   }
 }

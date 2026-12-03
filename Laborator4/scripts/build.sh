@@ -2,7 +2,8 @@
 # build.sh [release]: builds the release binaries for the EC2 instances
 # (linux/arm64, Graviton) and packs them:
 #
-#   dist/<release>/pad-linux-arm64.tar.gz          bin/{proxy,datawarehouse,source-node,ingest,broker,client,loadgen}
+#   dist/<release>/pad-linux-arm64.tar.gz          bin/{proxy,datawarehouse,source-node,ingest,broker,client,loadgen},
+#                                                  deploy/{pad@.service,pad-deploy.sh}
 #   dist/<release>/pad-linux-arm64.tar.gz.sha256
 #
 # release: the Git commit (12 characters) by default, with "-dirty" when the
@@ -36,12 +37,15 @@ echo "building release $REL (linux/arm64)"
 	go build "${flags[@]}" -o "$STAGE/bin/loadgen" ./src/loadgen)
 (cd "$LAB1" && go build -trimpath -ldflags "-s -w" -o "$STAGE/bin/broker" ./src/integration-service)
 echo "$REL" >"$STAGE/RELEASE"
+# the systemd unit and the deploy script travel with the release (pad-deploy installs them)
+mkdir -p "$STAGE/deploy"
+cp "$LAB/infra/terraform/files/pad@.service" "$LAB/infra/terraform/files/pad-deploy.sh" "$STAGE/deploy/"
 
 ART=pad-linux-arm64.tar.gz
 # no macOS extended attributes in the archive (GNU tar on Linux would warn)
 xattrs=()
 tar --no-xattrs -cf /dev/null -T /dev/null 2>/dev/null && xattrs=(--no-xattrs)
-COPYFILE_DISABLE=1 tar "${xattrs[@]}" -czf "$OUT/$ART" -C "$STAGE" bin RELEASE
+COPYFILE_DISABLE=1 tar "${xattrs[@]}" -czf "$OUT/$ART" -C "$STAGE" bin deploy RELEASE
 (cd "$OUT" && if command -v sha256sum >/dev/null; then sha256sum "$ART"; else shasum -a 256 "$ART"; fi) >"$OUT/$ART.sha256"
 rm -rf "$STAGE"
 echo "$OUT/$ART"

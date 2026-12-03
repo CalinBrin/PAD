@@ -6,7 +6,8 @@
 # and runs `sudo pad-deploy <release>`. Steps:
 #   1. check the SHA-256 and unpack the release (once: a release already
 #      present is reused);
-#   2. point /opt/pad/current at it;
+#   2. point /opt/pad/current at it and install the systemd unit and the
+#      deploy script the release brings (deploy/);
 #   3. dw-a only: create or update the Cassandra schema (idempotent);
 #   4. restart the services of this node ONE AT A TIME, each only after the
 #      previous one is up again with the new build (the proxy keeps serving
@@ -81,9 +82,16 @@ if [[ ! -d $DIR/bin ]]; then
 fi
 rm -f "$IN" "$IN.sha256"
 
-# 2. switch
+# 2. switch; the release brings its own systemd unit and the next version of
+# this script (changes reach the instances with a deployment, without
+# recreating them)
 PREV=$(cat $ROOT/RELEASE 2>/dev/null || true)
 ln -sfn "$DIR" $ROOT/current.new && mv -T $ROOT/current.new $ROOT/current
+if [[ -d $DIR/deploy ]]; then
+	install -m 0644 "$DIR/deploy/pad@.service" /etc/systemd/system/pad@.service
+	install -m 0755 "$DIR/deploy/pad-deploy.sh" /usr/local/bin/pad-deploy
+	systemctl daemon-reload
+fi
 
 # 3. schema (waits for Cassandra, at most 5 minutes)
 if [[ -n ${PAD_MIGRATE:-} ]]; then
