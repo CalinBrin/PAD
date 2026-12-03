@@ -114,11 +114,16 @@ La final `deploy.sh` afișează URL-ul public (și `terraform output url`). Paș
 
 Exact ca în Lab 3: `docker compose up --build -d` (detalii în `../Laborator3/README.md`).
 
-### Oprirea (costuri)
+### Pornire și oprire (costuri)
 
 ```bash
+./scripts/power.sh off       # oprește cele 4 instanțe, păstrează discurile (~0,10 USD/zi)
+./scripts/power.sh on        # le pornește, așteaptă aplicația, afișează noua adresă publică
+./scripts/power.sh status
 cd infra/terraform && terraform destroy     # șterge tot; costul devine 0
 ```
+
+`power.ps1 on|off|status` pe Windows. Ghidul pas cu pas (pornire, oprire, testare, ce am construit): `GHID.md`.
 
 Cât rulează: ~1 USD/zi din creditele Free plan (3 × t4g.micro + t4g.small + IPv4 publice + discuri). Pe Free plan contul nu poate fi taxat. Când infrastructura e ștearsă, șterge și `infra/deploy-enabled`, ca push-urile următoare să ruleze doar CI-ul (`docs/runbook.md`).
 
