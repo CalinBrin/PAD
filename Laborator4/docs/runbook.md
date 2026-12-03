@@ -60,6 +60,8 @@ Cheia trimisă e valabilă 60 s pentru conectare; sesiunea deschisă rămâne.
 | `Invalid rule description` la `terraform apply` | caracterul `>` în descrierea unei reguli de security group | doar `a-zA-Z0-9. _-:/()#,@[]+=&;{}!$*` |
 | dw nu ajunge la Cassandra (`i/o timeout`) | lipsea regula 9042 (eroarea de mai sus a oprit apply-ul) | `terraform apply` din nou |
 | `pad@... status=203/EXEC` | systemd nu expandează variabile în calea programului | `ExecStart=/bin/sh -c 'exec .../$${PAD_BIN} ...'` (repartizat cu fiecare release) |
+| CD: `Not authorized to perform sts:AssumeRoleWithWebIdentity` | repository-ul folosește *immutable subject claims* (subiect `repo:owner@id/repo@id:...`) | `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` → `github_immutable_subject` în `variables.tf`, `terraform apply` |
+| smoke test: doar 2 din 3 replici, deși toate sunt sănătoase | cereri regulate sincronizate cu interogările surselor (round robin-ul sare mereu aceeași replică) | pauza aleatoare din `smoke-cloud.sh` (`docs/evidence/ci-cd-run.md`) |
 | deploy-ul se oprește la un nod | serviciul nu a pornit cu noua versiune în 90 s; nodul a revenit la release-ul anterior | ieșirea comenzii arată ultimele 20 de linii din jurnalul serviciului |
 
 ## Costuri
