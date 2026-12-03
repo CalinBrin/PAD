@@ -1,0 +1,28 @@
+#!/bin/bash
+# First boot of a PAD Lab 4 instance (rendered by Terraform, compute.tf).
+# Writes the configuration files, creates the service user and installs the
+# current release if one was already published (an instance replaced later
+# comes back with the running version by itself).
+set -euxo pipefail
+
+id pad >/dev/null 2>&1 || useradd --system --no-create-home --shell /sbin/nologin pad
+mkdir -p /etc/pad /opt/pad/releases
+
+%{ for path, content in files ~}
+mkdir -p "$(dirname '${path}')"
+echo '${content}' | base64 -d > '${path}'
+%{ endfor ~}
+chmod 0755 /usr/local/bin/pad-deploy
+chmod 0644 /etc/pad/*.env
+systemctl daemon-reload
+
+source /etc/pad/node.env
+REL='${release}'
+if [[ -z $REL ]]; then
+  REL=$(aws s3 cp --only-show-errors "s3://$PAD_BUCKET/releases/current" - 2>/dev/null || true)
+fi
+if [[ -n $REL ]]; then
+  /usr/local/bin/pad-deploy "$REL"
+else
+  echo "no release published yet: run scripts/deploy.sh (or push to main)"
+fi

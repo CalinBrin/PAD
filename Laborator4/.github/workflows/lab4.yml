@@ -1,0 +1,129 @@
+# PAD Lab 4: CI/CD. Lives at the root of the repository (.github/workflows/);
+# the copy in Laborator4/.github/ is its source.
+#
+#   CI  (every push and pull request touching Lab 4 or the broker of Lab 1):
+#       gofmt, go vet, every test with the race detector, the Cassandra
+#       integration tests against a real Cassandra (both query modes: the
+#       Lab 3 one and the Amazon Keyspaces one), terraform fmt + validate.
+#   CD  (push to main only, and only if CI passed): build the linux/arm64
+#       release, upload it to S3, roll it out node by node through AWS Systems
+#       Manager, smoke test the public URL (scripts/deploy.sh).
+#
+# AWS access: OpenID Connect. GitHub gives the job a short-lived token, AWS
+# exchanges it for the role below, which trusts only the main branch of this
+# repository (infra/terraform/iam.tf). No AWS secret is stored in GitHub.
+name: lab4
+
+on:
+  push:
+    branches: [main]
+    paths: ["Laborator4/**", "Laborator1/**", ".github/workflows/lab4.yml"]
+  pull_request:
+    paths: ["Laborator4/**", "Laborator1/**", ".github/workflows/lab4.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# one deployment at a time; a newer push waits for the running one
+concurrency:
+  group: lab4-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+  # output github_deploy_role_arn of `terraform apply` (not a secret)
+  AWS_ROLE_ARN: arn:aws:iam::ACCOUNT_ID:role/pad-lab4-github-deploy
+
+defaults:
+  run:
+    working-directory: Laborator4
+
+jobs:
+  test:
+    name: build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: Laborator4/go.mod
+          cache-dependency-path: Laborator4/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l src tests)" || { gofmt -l src tests; exit 1; }
+      - name: go vet
+        run: go vet ./...
+      - name: build
+        run: go build ./...
+      - name: tests (unit, contract, integration, failure; race detector)
+        run: go test -race -count=1 ./...
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: terraform fmt and validate
+        working-directory: Laborator4/infra/terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+
+  cassandra:
+    name: integration tests on a real Cassandra
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      cassandra:
+        image: cassandra:5.0.2
+        ports: ["9042:9042"]
+        env:
+          MAX_HEAP_SIZE: 512M
+          HEAP_NEWSIZE: 100M
+        options: >-
+          --health-cmd "cqlsh -e 'SELECT release_version FROM system.local'"
+          --health-interval 10s --health-timeout 10s --health-retries 30 --health-start-period 40s
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: Laborator4/go.mod
+          cache-dependency-path: Laborator4/go.sum
+      - name: Cassandra store, both query modes, concurrent replicas
+        env:
+          CASSANDRA_HOSTS: localhost
+          CASSANDRA_RF: "1"
+        run: go test -count=1 -v -run 'TestCassandra' ./tests/integration/
+
+  deploy:
+    name: deploy to AWS
+    needs: [test, cassandra]
+    # Laborator4/infra/deploy-enabled exists only while the infrastructure
+    # exists: delete it together with `terraform destroy`, so that later
+    # pushes still run CI but no longer try to deploy.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # OIDC token for AWS
+    steps:
+      - uses: actions/checkout@v4
+      - name: is the infrastructure up?
+        id: gate
+        run: |
+          if [ -f infra/deploy-enabled ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::Laborator4/infra/deploy-enabled is absent (infrastructure destroyed): no deployment"; fi
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: Laborator4/go.mod
+          cache-dependency-path: Laborator4/go.sum
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: lab4-${{ github.run_id }}
+      - name: build, upload, roll out, smoke test
+        if: steps.gate.outputs.enabled == 'true'
+        run: ./scripts/deploy.sh "${GITHUB_SHA::12}"

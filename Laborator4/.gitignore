@@ -5,3 +5,12 @@
 /logs/
 /bin/
 .DS_Store
+# Terraform: state (holds resource ids), plugins, local variables
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+# release builds
+/dist/

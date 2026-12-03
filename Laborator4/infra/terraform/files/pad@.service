@@ -1,0 +1,30 @@
+# One unit per service: pad@proxy, pad@dw-1, pad@source-json, ...
+# /etc/pad/<service>.env holds the binary (PAD_BIN), its arguments (PAD_ARGS)
+# and the environment of the service; /opt/pad/current is the installed
+# release (pad-deploy). Logs: journalctl -u pad@<service>.
+[Unit]
+Description=PAD Lab 4 service %i
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/opt/pad/current/bin
+
+[Service]
+User=pad
+Group=pad
+EnvironmentFile=/etc/pad/%i.env
+ExecStart=/opt/pad/current/bin/${PAD_BIN} $PAD_ARGS
+Restart=always
+RestartSec=2
+# /var/lib/pad/%i, owned by the service user (broker log, source node data)
+StateDirectory=pad/%i
+# the proxy listens on port 80 without running as root
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+LimitNOFILE=65536
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

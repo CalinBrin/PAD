@@ -44,6 +44,10 @@ type CassandraConfig struct {
 	// (keyspaces.go); Region selects its endpoint.
 	Keyspaces bool
 	Region    string
+	// ScanQueries uses only the queries Keyspaces supports (scans instead of
+	// COUNT(*) and of the SAI index). Implied by Keyspaces; set alone, the
+	// integration tests run the Keyspaces queries against a real Cassandra.
+	ScanQueries bool
 }
 
 // Cassandra stores the employees in one Cassandra keyspace shared by every
@@ -51,8 +55,8 @@ type CassandraConfig struct {
 // `IF NOT EXISTS` / `IF version = ?`, so two replicas writing the same
 // employee at the same time cannot both win.
 type Cassandra struct {
-	s         *gocql.Session
-	keyspaces bool
+	s    *gocql.Session
+	scan bool // ScanQueries
 	// consistency of the read that resolves a lost LWT answer: SERIAL on
 	// Cassandra, LOCAL_QUORUM on Keyspaces (no SERIAL reads there)
 	resolveCL gocql.Consistency
@@ -91,7 +95,7 @@ func OpenCassandra(cfg CassandraConfig) (*Cassandra, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	cs := &Cassandra{s: s, keyspaces: cfg.Keyspaces, resolveCL: gocql.Consistency(gocql.Serial)}
+	cs := &Cassandra{s: s, scan: cfg.Keyspaces || cfg.ScanQueries, resolveCL: gocql.Consistency(gocql.Serial)}
 	if cfg.Keyspaces {
 		cs.resolveCL = gocql.LocalQuorum
 	}
@@ -172,7 +176,7 @@ func (c *Cassandra) Get(ctx context.Context, id string) (model.Employee, error) 
 // COUNT(*): there the whole table is scanned and the rows are counted.
 func (c *Cassandra) List(ctx context.Context, offset, limit int) ([]model.Employee, int, error) {
 	total := -1
-	if !c.keyspaces {
+	if !c.scan {
 		if err := c.s.Query(`SELECT COUNT(*) FROM employees`).WithContext(ctx).Scan(&total); err != nil {
 			return nil, 0, wrap(err)
 		}
@@ -267,7 +271,7 @@ func (c *Cassandra) ChangedSince(ctx context.Context, since time.Time, max int) 
 	// first pull (no cursor): every row. Cassandra 5.0.2 SAI fails on a range
 	// bound before the epoch (year 1, Go's zero time). Keyspaces has no
 	// secondary index: the table is scanned and filtered here.
-	scan := since.Before(time.Unix(0, 0)) || c.keyspaces
+	scan := since.Before(time.Unix(0, 0)) || c.scan
 	if scan {
 		q = c.s.Query(`SELECT ` + cols + ` FROM employees`)
 	}

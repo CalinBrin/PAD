@@ -18,12 +18,16 @@ import (
 
 // The Cassandra store, against a real Cassandra (docker compose run --rm tests).
 // Skipped when CASSANDRA_HOSTS is not set.
-func cassandra(t *testing.T) *store.Cassandra {
+func cassandra(t *testing.T) *store.Cassandra { return cassandraMode(t, false) }
+
+// cassandraMode(t, true): the store restricted to the queries Amazon
+// Keyspaces supports (store.CassandraConfig.ScanQueries).
+func cassandraMode(t *testing.T, scanQueries bool) *store.Cassandra {
 	hosts := os.Getenv("CASSANDRA_HOSTS")
 	if hosts == "" {
 		t.Skip("CASSANDRA_HOSTS not set (runs in docker compose run --rm tests)")
 	}
-	cfg := store.CassandraConfig{Hosts: strings.Split(hosts, ","), Keyspace: "pad_lab4_test", Timeout: 5 * time.Second}
+	cfg := store.CassandraConfig{Hosts: strings.Split(hosts, ","), Keyspace: "pad_lab4_test", Timeout: 5 * time.Second, ScanQueries: scanQueries}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	rf := 1
@@ -42,7 +46,11 @@ func cassandra(t *testing.T) *store.Cassandra {
 }
 
 func TestCassandraStore(t *testing.T) {
-	c := cassandra(t)
+	t.Run("cassandra", func(t *testing.T) { testStore(t, cassandraMode(t, false)) })
+	t.Run("keyspaces-queries", func(t *testing.T) { testStore(t, cassandraMode(t, true)) })
+}
+
+func testStore(t *testing.T, c *store.Cassandra) {
 	ctx := context.Background()
 	id := fmt.Sprintf("t-%d", time.Now().UnixNano())
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -73,7 +81,12 @@ func TestCassandraStore(t *testing.T) {
 		found = found || (x.ID == id && x.Version == 2)
 	}
 	if !found {
-		t.Fatalf("ChangedSince (SAI index) must return %s", id)
+		t.Fatalf("ChangedSince must return %s", id)
+	}
+	for _, x := range changed {
+		if !x.UpdatedAt.After(now.Add(-time.Second)) {
+			t.Fatalf("ChangedSince returned %s, updated at %v, before the cursor", x.ID, x.UpdatedAt)
+		}
 	}
 	if _, ok, _ := c.GetIdempotent(ctx, "k-"+id); ok {
 		t.Fatal("unknown key")
@@ -84,8 +97,15 @@ func TestCassandraStore(t *testing.T) {
 	if r, ok, err := c.GetIdempotent(ctx, "k-"+id); err != nil || !ok || r.Employee.Salary != 2 {
 		t.Fatalf("idempotency record: %v %v %+v", err, ok, r)
 	}
-	if _, total, err := c.List(ctx, 0, 10); err != nil || total < 1 {
-		t.Fatalf("list: %v %d", err, total)
+	all, total, err := c.List(ctx, 0, 1000)
+	if err != nil || total < 1 || len(all) != min(total, 1000) {
+		t.Fatalf("list: %v total %d, %d rows", err, total, len(all))
+	}
+	if total >= 3 {
+		page, total2, err := c.List(ctx, 1, 2)
+		if err != nil || total2 != total || len(page) != 2 || page[0].ID != all[1].ID || page[1].ID != all[2].ID {
+			t.Fatalf("list offset 1 limit 2: %v total %d, %d rows", err, total2, len(page))
+		}
 	}
 }
 
