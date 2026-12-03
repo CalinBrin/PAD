@@ -1,5 +1,5 @@
-# PAD Lab 4: CI/CD. Lives at the root of the repository (.github/workflows/);
-# the copy in Laborator4/.github/ is its source.
+# PAD Lab 4: CI/CD (GitHub reads workflows only from the root of the
+# repository; the lab itself is in Laborator4/).
 #
 #   CI  (every push and pull request touching Lab 4 or the broker of Lab 1):
 #       gofmt, go vet, every test with the race detector, the Cassandra
