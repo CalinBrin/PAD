@@ -1,0 +1,2 @@
+# Present while the AWS infrastructure exists (terraform apply). The CD job
+# deploys only when this file exists; delete it with terraform destroy.

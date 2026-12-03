@@ -9,9 +9,10 @@ import (
 	"github.com/gocql/gocql"
 )
 
-// Amazon Keyspaces is the managed, Cassandra-compatible database of AWS that
-// replaces the 3 self-hosted Cassandra nodes of Lab 3 (ADR 0102). The same
-// driver and the same queries are used, with these differences:
+// Amazon Keyspaces is the managed, Cassandra-compatible database of AWS. It is
+// ready here for an account that allows it: on the AWS Free plan Keyspaces is
+// not available and the system uses Cassandra on an EC2 instance (ADR 0102).
+// The same driver and the same queries are used, with these differences:
 //
 //   - connection: the regional endpoint cassandra.<region>.amazonaws.com on
 //     port 9142, TLS only, and SigV4 authentication with the credentials of
@@ -24,8 +25,8 @@ import (
 //     this laboratory, a few hundred rows; see the ADR for the limit);
 //   - no SERIAL reads: the outcome of a lightweight transaction whose answer
 //     was lost is resolved with a LOCAL_QUORUM read (resolveCAS);
-//   - the schema is created by Terraform (infra/terraform/keyspaces.tf), not
-//     by `datawarehouse -migrate`.
+//   - the schema is created with the keyspace (aws_keyspaces_table in
+//     Terraform), not by `datawarehouse -migrate`.
 
 // KeyspacesEndpoint is the regional endpoint of Amazon Keyspaces.
 func KeyspacesEndpoint(region string) string {
