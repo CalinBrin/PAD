@@ -1,0 +1,20 @@
+# 2026-12-03T19:09:33Z  scripts/smoke-cloud.sh http://ec2-13-60-5-99.eu-north-1.compute.amazonaws.com  (release )
+smoke test of http://ec2-13-60-5-99.eu-north-1.compute.amazonaws.com
+1. The proxy answers and the source nodes have seeded the warehouse
+  [OK]   GET /employees/emp-j-001  HTTP 200
+2. Round robin over the 3 replicas (dw-1, dw-2 on dw-a; dw-3 on dw-b)
+  [OK]   requests spread over the 3 replicas   dw-1 dw-2 dw-3 
+3. Cache in Redis: MISS, then HIT
+  [OK]   first GET reaches a replica  X-Cache=MISS
+  [OK]   second GET served from the cache  X-Cache=HIT Age=0
+4. JSON or XML, chosen by the client
+  [OK]   Accept: application/xml gives XML  
+  [OK]   GET /employees/?offset=1&limit=4 (list from Cassandra)  "total":60
+5. Write to Cassandra (POST with Idempotency-Key), read back
+  [OK]   POST applied  salary=35720 upstream=dw-1
+  [OK]   same POST again: replayed, no new effect  
+  [OK]   GET after POST sees the new value (cache invalidated)  X-Cache=MISS
+6. Source node through the broker of Lab 1 (broker -> ingest -> proxy)
+  [OK]   emp-b-001 written by source-broker  "updated_by":"source-broker@ip-10-40-0-10.eu-north-1.compute.internal"
+
+All 10 checks passed.

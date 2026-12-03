@@ -31,7 +31,7 @@ for ($i = 0; $i -lt 9; $i++) {
 }
 Check 'requests spread over the 3 replicas' ($seen.Count -eq 3) (($seen.Keys | Sort-Object) -join ' ')
 
-Write-Host '3. Cache in ElastiCache: MISS, then HIT'
+Write-Host '3. Cache in Redis: MISS, then HIT'
 $r1 = Http GET "$P/employees/emp-j-003" '' @{ 'Cache-Control' = 'no-cache' }
 $r2 = Http GET "$P/employees/emp-j-003"
 Check 'first GET reaches a replica' ((Hdr $r1 'x-cache') -eq 'MISS') ('X-Cache=' + (Hdr $r1 'x-cache'))
@@ -41,9 +41,9 @@ Write-Host '4. JSON or XML, chosen by the client'
 $x = Http GET "$P/employees/emp-x-002" '' @{ 'Accept' = 'application/xml' }
 Check 'Accept: application/xml gives XML' ($x.Body.StartsWith('<?xml'))
 $l = Http GET "$P/employees/?offset=1&limit=4"
-Check 'GET /employees/?offset=1&limit=4 (list from Keyspaces)' ($l.Body -match '"offset":1,"limit":4') ([regex]::Match($l.Body, '"total":\d+').Value)
+Check 'GET /employees/?offset=1&limit=4 (list from Cassandra)' ($l.Body -match '"offset":1,"limit":4') ([regex]::Match($l.Body, '"total":\d+').Value)
 
-Write-Host '5. Write to Amazon Keyspaces (POST with Idempotency-Key), read back'
+Write-Host '5. Write to Cassandra (POST with Idempotency-Key), read back'
 $salary = Get-Random -Minimum 20000 -Maximum 90000
 $key = 'smoke-' + [guid]::NewGuid().ToString('N')
 $h = @{ 'Idempotency-Key' = $key; 'From' = 'smoke-cloud' }

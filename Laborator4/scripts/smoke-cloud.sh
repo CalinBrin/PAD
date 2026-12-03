@@ -36,7 +36,7 @@ done | sort -u | tr '\n' ' ')
 [ "$(echo $seen | wc -w | tr -d ' ')" -eq 3 ]
 check "requests spread over the 3 replicas" $? "$seen"
 
-echo "3. Cache in ElastiCache: MISS, then HIT"
+echo "3. Cache in Redis: MISS, then HIT"
 r1=$(get -H 'Cache-Control: no-cache' "$P/employees/emp-j-003")
 r2=$(get "$P/employees/emp-j-003")
 [ "$(hdr "$r1" X-Cache)" = MISS ]
@@ -49,9 +49,9 @@ curl -s --max-time 10 -H 'Accept: application/xml' "$P/employees/emp-x-002" | gr
 check "Accept: application/xml gives XML" $?
 l=$(curl -s --max-time 10 "$P/employees/?offset=1&limit=4")
 printf '%s' "$l" | grep -q '"offset":1,"limit":4'
-check "GET /employees/?offset=1&limit=4 (list from Keyspaces)" $? "$(printf '%s' "$l" | grep -oE '"total":[0-9]+')"
+check "GET /employees/?offset=1&limit=4 (list from Cassandra)" $? "$(printf '%s' "$l" | grep -oE '"total":[0-9]+')"
 
-echo "5. Write to Amazon Keyspaces (POST with Idempotency-Key), read back"
+echo "5. Write to Cassandra (POST with Idempotency-Key), read back"
 salary=$((20000 + RANDOM % 70000))
 key="smoke-$RANDOM$RANDOM"
 post() { get -X POST -H "Idempotency-Key: $key" -H 'From: smoke-cloud' -H 'Content-Type: application/json' --data "{\"salary\":$salary}" "$P/employees/emp-x-003"; }
