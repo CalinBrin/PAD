@@ -1,28 +1,41 @@
 #!/bin/bash
-# First boot of a PAD Lab 4 instance (rendered by Terraform, compute.tf).
-# Writes the configuration files, creates the service user and installs the
-# current release if one was already published (an instance replaced later
-# comes back with the running version by itself).
+# First boot of the PAD Lab 4 instance "${node}" (rendered by Terraform,
+# compute.tf): configuration files, service user, and what this role needs
+# (edge: Redis; db: Docker, swap, Cassandra). The application itself is
+# installed afterwards by scripts/deploy.sh (or the CD job): pad-deploy.
 set -euxo pipefail
 
 id pad >/dev/null 2>&1 || useradd --system --no-create-home --shell /sbin/nologin pad
-mkdir -p /etc/pad /opt/pad/releases
+mkdir -p /etc/pad /opt/pad/releases /opt/pad/incoming
+chown ec2-user /opt/pad/incoming
 
 %{ for path, content in files ~}
 mkdir -p "$(dirname '${path}')"
 echo '${content}' | base64 -d > '${path}'
 %{ endfor ~}
 chmod 0755 /usr/local/bin/pad-deploy
-chmod 0644 /etc/pad/*.env
+chmod 0644 /etc/pad/*.env || true
 systemctl daemon-reload
 
-source /etc/pad/node.env
-REL='${release}'
-if [[ -z $REL ]]; then
-  REL=$(aws s3 cp --only-show-errors "s3://$PAD_BUCKET/releases/current" - 2>/dev/null || true)
+%{ if role == "edge" ~}
+# Redis for the proxy cache and the smart proxy registry, local only
+# (Valkey, the open-source continuation of Redis; redis6 on older images)
+if dnf install -y valkey; then svc=valkey; else dnf install -y redis6; svc=redis6; fi
+systemctl enable --now "$svc"
+%{ endif ~}
+
+%{ if role == "db" ~}
+# 2 GB of swap: Cassandra next to the OS on a 2 GB instance
+if [[ ! -f /swapfile ]]; then
+  dd if=/dev/zero of=/swapfile bs=1M count=2048
+  chmod 600 /swapfile && mkswap /swapfile
 fi
-if [[ -n $REL ]]; then
-  /usr/local/bin/pad-deploy "$REL"
-else
-  echo "no release published yet: run scripts/deploy.sh (or push to main)"
-fi
+swapon /swapfile || true
+grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+dnf install -y docker
+systemctl enable --now docker
+mkdir -p /var/lib/cassandra && chown 999:999 /var/lib/cassandra
+systemctl enable --now pad-cassandra
+%{ endif ~}
+
+echo "instance ${node} configured"

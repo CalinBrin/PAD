@@ -1,33 +1,37 @@
-# 3 EC2 instances (Amazon Linux 2023, arm64), each configured entirely by
-# cloud-init at its first boot (files/cloud-init.sh.tftpl): a system user,
-# one systemd unit per service (pad@<service>), the environment of each
-# service and the deploy command (files/pad-deploy.sh). No Docker on the
-# instances: the services run as plain binaries, as in a VM migration.
+# 4 EC2 instances (Amazon Linux 2023, arm64, free-tier eligible types), each
+# configured entirely by cloud-init at its first boot
+# (files/cloud-init.sh.tftpl): a system user, one systemd unit per service
+# (pad@<service>), the environment of each service and the deploy command
+# (files/pad-deploy.sh). The services run as plain binaries; scripts/deploy.sh
+# (or the CD job) copies a release over SSH and runs pad-deploy.
 #
-#   edge  10.40.0.10  proxy (public :80), broker of Lab 1, ingest, 3 source nodes
+#   edge  10.40.0.10  smart proxy (public :80), Redis, broker of Lab 1, ingest, 3 source nodes
 #   dw-a  10.40.0.11  dw-1 (:8000), dw-2 (:8001)
 #   dw-b  10.40.0.12  dw-3 (:8000)
+#   db    10.40.0.13  Cassandra 5 (one node, Docker container, systemd)
 #
-# Fixed private addresses: the proxy configuration names the replicas
-# without a dependency between the instances.
+# Fixed private addresses: the configuration of each instance names the
+# others without a dependency between the instances.
 
 data "aws_ssm_parameter" "al2023_arm64" {
   name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
 }
 
 locals {
-  ip = { edge = "10.40.0.10", "dw-a" = "10.40.0.11", "dw-b" = "10.40.0.12" }
+  ip = { edge = "10.40.0.10", "dw-a" = "10.40.0.11", "dw-b" = "10.40.0.12", db = "10.40.0.13" }
 
-  common_env = {
-    LOG_FORMAT = "json"
-    AWS_REGION = var.region
-  }
+  role = { edge = "edge", "dw-a" = "dw", "dw-b" = "dw", db = "db" }
+
+  common_env = { LOG_FORMAT = "json" }
 
   dw_env = merge(local.common_env, {
-    DW_STORE           = "keyspaces"
-    CASSANDRA_KEYSPACE = aws_keyspaces_keyspace.main.name
-    CASSANDRA_TIMEOUT  = "3s"
-    DW_STORE_TIMEOUT   = "3s"
+    DW_STORE              = "cassandra"
+    CASSANDRA_HOSTS       = local.ip.db
+    CASSANDRA_KEYSPACE    = "pad_lab4"
+    CASSANDRA_CONSISTENCY = "QUORUM" # one node, replication factor 1: QUORUM = that node
+    CASSANDRA_RF          = "1"
+    CASSANDRA_TIMEOUT     = "3s"
+    DW_STORE_TIMEOUT      = "3s"
   })
 
   source_env = merge(local.common_env, {
@@ -36,9 +40,9 @@ locals {
     SOURCE_POLL_INTERVAL = "2s"
   })
 
-  # node -> ordered list of services (deployed one after the other).
-  # PAD_HEALTH: URL answering when the service is up; PAD_VERSIONED: it
-  # answers GET /version with the build (the deploy checks the release).
+  # node -> ordered list of services (restarted one after the other).
+  # health: URL answering when the service is up; versioned: it answers
+  # GET /version with the build (the deploy checks the release).
   services = {
     edge = [
       { name = "broker", bin = "broker", health = "http://127.0.0.1:8091/stats", versioned = false,
@@ -50,9 +54,7 @@ locals {
           PROXY_LISTEN       = ":80"
           PROXY_ADMIN_LISTEN = "127.0.0.1:8081"
           PROXY_BACKENDS     = "dw-1=http://${local.ip["dw-a"]}:8000,dw-2=http://${local.ip["dw-a"]}:8001,dw-3=http://${local.ip["dw-b"]}:8000"
-          REDIS_ADDR         = "${aws_elasticache_replication_group.main.primary_endpoint_address}:6379"
-          REDIS_TLS          = "true"
-          REDIS_TIMEOUT      = "500ms"
+          REDIS_ADDR         = "127.0.0.1:6379"
       }) },
       { name = "ingest", bin = "ingest", health = "", versioned = false, args = "",
       env = merge(local.common_env, { BROKER_ADDR = "127.0.0.1:7000", PROXY_URL = "http://127.0.0.1:80", INGEST_NAME = "ingest-1" }) },
@@ -74,7 +76,12 @@ locals {
       { name = "dw-3", bin = "datawarehouse", health = "http://127.0.0.1:8000/version", versioned = true, args = "",
       env = merge(local.dw_env, { DW_NODE_NAME = "dw-3", DW_LISTEN = ":8000", DW_ADMIN_LISTEN = ":9000" }) },
     ]
+    db = []
   }
+
+  # dw-a creates the Cassandra schema (datawarehouse -migrate) before its
+  # replicas restart; the statements are idempotent
+  migrate = { edge = "", "dw-a" = "dw-1", "dw-b" = "", db = "" }
 
   # file path -> content, written by cloud-init on each node
   node_files = {
@@ -82,14 +89,14 @@ locals {
       {
         "/etc/pad/node.env" = join("\n", [
           "PAD_NODE=${node}",
-          "PAD_BUCKET=${aws_s3_bucket.artifacts.bucket}",
           "PAD_SERVICES=\"${join(" ", [for s in svcs : s.name])}\"",
-          "AWS_REGION=${var.region}",
+          "PAD_MIGRATE=${local.migrate[node]}",
           "",
         ])
         "/etc/systemd/system/pad@.service" = file("${path.module}/files/pad@.service")
         "/usr/local/bin/pad-deploy"        = file("${path.module}/files/pad-deploy.sh")
       },
+      node == "db" ? { "/etc/systemd/system/pad-cassandra.service" = file("${path.module}/files/pad-cassandra.service") } : {},
       {
         for s in svcs : "/etc/pad/${s.name}.env" => join("\n", concat(
           [
@@ -110,15 +117,15 @@ resource "aws_instance" "node" {
   for_each = local.ip
 
   ami                    = data.aws_ssm_parameter.al2023_arm64.insecure_value
-  instance_type          = var.instance_type
-  subnet_id              = aws_subnet.public[0].id
+  instance_type          = each.key == "db" ? var.db_instance_type : var.app_instance_type
+  subnet_id              = aws_subnet.public.id
   private_ip             = each.value
-  vpc_security_group_ids = [each.key == "edge" ? aws_security_group.edge.id : aws_security_group.dw.id]
-  iam_instance_profile   = aws_iam_instance_profile.instance[each.key == "edge" ? "edge" : "dw"].name
+  vpc_security_group_ids = [aws_security_group.node[local.role[each.key]].id]
 
   user_data = templatefile("${path.module}/files/cloud-init.sh.tftpl", {
-    files   = { for p, c in local.node_files[each.key] : p => base64encode(c) }
-    release = var.release
+    node  = each.key
+    role  = local.role[each.key]
+    files = { for p, c in local.node_files[each.key] : p => base64encode(c) }
   })
   user_data_replace_on_change = true
 
@@ -128,7 +135,7 @@ resource "aws_instance" "node" {
 
   root_block_device {
     volume_type = "gp3"
-    volume_size = 8
+    volume_size = each.key == "db" ? 16 : 8
     encrypted   = true
   }
 
@@ -137,7 +144,4 @@ resource "aws_instance" "node" {
   lifecycle {
     ignore_changes = [ami] # a newer AMI does not replace running instances
   }
-
-  # the replicas need their database and the proxy its cache at start
-  depends_on = [aws_keyspaces_table.employees, aws_keyspaces_table.idempotency, aws_elasticache_replication_group.main]
 }

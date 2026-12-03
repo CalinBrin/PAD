@@ -6,12 +6,13 @@
 #       integration tests against a real Cassandra (both query modes: the
 #       Lab 3 one and the Amazon Keyspaces one), terraform fmt + validate.
 #   CD  (push to main only, and only if CI passed): build the linux/arm64
-#       release, upload it to S3, roll it out node by node through AWS Systems
-#       Manager, smoke test the public URL (scripts/deploy.sh).
+#       release, copy it over SSH to the EC2 instances and roll it out node
+#       by node, smoke test the public URL (scripts/deploy.sh).
 #
 # AWS access: OpenID Connect. GitHub gives the job a short-lived token, AWS
 # exchanges it for the role below, which trusts only the main branch of this
-# repository (infra/terraform/iam.tf). No AWS secret is stored in GitHub.
+# repository (infra/terraform/iam.tf) and can only push a temporary SSH key
+# (valid 60 s, EC2 Instance Connect). No secret is stored in GitHub.
 name: lab4
 
 on:
@@ -33,7 +34,7 @@ concurrency:
 env:
   AWS_REGION: eu-north-1
   # output github_deploy_role_arn of `terraform apply` (not a secret)
-  AWS_ROLE_ARN: arn:aws:iam::ACCOUNT_ID:role/pad-lab4-github-deploy
+  AWS_ROLE_ARN: arn:aws:iam::006631838709:role/pad-lab4-github-deploy
 
 defaults:
   run:

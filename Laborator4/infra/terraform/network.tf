@@ -1,11 +1,9 @@
-# One VPC, two public subnets (two availability zones: ElastiCache wants a
-# subnet group; the instances use the first one).
-#
-# The instances have public IPv4 addresses for their outbound traffic (S3,
-# SSM, Keyspaces), which avoids a NAT gateway (~35 $/month). Inbound, only
-# port 80 of the edge instance is open to the internet; everything else is
-# allowed between security groups only. No SSH: administration goes through
-# AWS Systems Manager (SSM), with the instance role.
+# One VPC with one public subnet. The instances have public IPv4 addresses
+# for their outbound traffic (packages, the Cassandra image), which avoids a
+# NAT gateway (~35 $/month). Inbound from the internet: port 80 (clients) and
+# 22 (deployments) of the edge instance only. dw and db accept connections
+# from the other security groups of the system only; SSH to them goes
+# through edge (jump host).
 
 resource "aws_vpc" "main" {
   cidr_block           = "10.40.0.0/16"
@@ -20,12 +18,11 @@ resource "aws_internet_gateway" "main" {
 }
 
 resource "aws_subnet" "public" {
-  count                   = 2
   vpc_id                  = aws_vpc.main.id
-  cidr_block              = cidrsubnet(aws_vpc.main.cidr_block, 8, count.index)
-  availability_zone       = local.azs[count.index]
+  cidr_block              = "10.40.0.0/24"
+  availability_zone       = data.aws_availability_zones.available.names[0]
   map_public_ip_on_launch = true
-  tags                    = { Name = "${var.project}-public-${local.azs[count.index]}" }
+  tags                    = { Name = "${var.project}-public" }
 }
 
 resource "aws_route_table" "public" {
@@ -38,78 +35,55 @@ resource "aws_route_table" "public" {
 }
 
 resource "aws_route_table_association" "public" {
-  count          = 2
-  subnet_id      = aws_subnet.public[count.index].id
+  subnet_id      = aws_subnet.public.id
   route_table_id = aws_route_table.public.id
 }
 
-# S3 through a gateway endpoint: free, and the release downloads stay in AWS.
-resource "aws_vpc_endpoint" "s3" {
-  vpc_id            = aws_vpc.main.id
-  service_name      = "com.amazonaws.${var.region}.s3"
-  vpc_endpoint_type = "Gateway"
-  route_table_ids   = [aws_route_table.public.id]
-  tags              = { Name = "${var.project}-s3" }
-}
+# --- security groups: one per role
 
-# --- security groups
-
-resource "aws_security_group" "edge" {
-  name        = "${var.project}-edge"
-  description = "edge: the smart proxy (HTTP 80) open to the internet"
+resource "aws_security_group" "node" {
+  for_each    = toset(["edge", "dw", "db"])
+  name        = "${var.project}-${each.key}"
+  description = "PAD Lab 4 ${each.key}"
   vpc_id      = aws_vpc.main.id
-  tags        = { Name = "${var.project}-edge" }
+  tags        = { Name = "${var.project}-${each.key}" }
 }
 
-resource "aws_vpc_security_group_ingress_rule" "edge_http" {
-  security_group_id = aws_security_group.edge.id
-  description       = "clients -> smart proxy"
-  cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "tcp"
-  from_port         = 80
-  to_port           = 80
-}
-
-resource "aws_security_group" "dw" {
-  name        = "${var.project}-dw"
-  description = "data warehouse replicas: reachable from the edge only"
-  vpc_id      = aws_vpc.main.id
-  tags        = { Name = "${var.project}-dw" }
-}
-
-resource "aws_vpc_security_group_ingress_rule" "dw_from_edge" {
-  security_group_id            = aws_security_group.dw.id
-  description                  = "proxy -> dw replicas (8000-8001 data, 9000-9001 admin/faults)"
-  referenced_security_group_id = aws_security_group.edge.id
-  ip_protocol                  = "tcp"
-  from_port                    = 8000
-  to_port                      = 9001
-}
-
-resource "aws_security_group" "cache" {
-  name        = "${var.project}-cache"
-  description = "ElastiCache: reachable from the edge (the proxy) only"
-  vpc_id      = aws_vpc.main.id
-  tags        = { Name = "${var.project}-cache" }
-}
-
-resource "aws_vpc_security_group_ingress_rule" "cache_from_edge" {
-  security_group_id            = aws_security_group.cache.id
-  description                  = "proxy -> Valkey (TLS)"
-  referenced_security_group_id = aws_security_group.edge.id
-  ip_protocol                  = "tcp"
-  from_port                    = 6379
-  to_port                      = 6379
-}
-
-# outbound: everything (S3, SSM, Keyspaces, ElastiCache, the other instances)
-resource "aws_vpc_security_group_egress_rule" "all" {
-  for_each = {
-    edge  = aws_security_group.edge.id
-    dw    = aws_security_group.dw.id
-    cache = aws_security_group.cache.id
+locals {
+  ingress = {
+    edge_http = { sg = "edge", port = [80, 80], cidr = ["0.0.0.0/0"], from = null, what = "clients -> smart proxy" }
+    dw_data   = { sg = "dw", port = [8000, 9002], cidr = [], from = "edge", what = "proxy -> dw-1..3 (data 8000-8002, admin 9000-9002)" }
+    dw_ssh    = { sg = "dw", port = [22, 22], cidr = [], from = "edge", what = "SSH through edge (deployments)" }
+    db_cql    = { sg = "db", port = [9042, 9042], cidr = [], from = "dw", what = "dw replicas -> Cassandra (CQL)" }
+    db_ssh    = { sg = "db", port = [22, 22], cidr = [], from = "edge", what = "SSH through edge (administration)" }
   }
-  security_group_id = each.value
+  ssh_rules = { for i, c in var.ssh_cidrs : "edge_ssh_${i}" => c }
+}
+
+resource "aws_vpc_security_group_ingress_rule" "rule" {
+  for_each                     = local.ingress
+  security_group_id            = aws_security_group.node[each.value.sg].id
+  description                  = each.value.what
+  ip_protocol                  = "tcp"
+  from_port                    = each.value.port[0]
+  to_port                      = each.value.port[1]
+  cidr_ipv4                    = length(each.value.cidr) > 0 ? each.value.cidr[0] : null
+  referenced_security_group_id = each.value.from == null ? null : aws_security_group.node[each.value.from].id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "edge_ssh" {
+  for_each          = local.ssh_rules
+  security_group_id = aws_security_group.node["edge"].id
+  description       = "deployments (EC2 Instance Connect keys, valid 60 s)"
+  ip_protocol       = "tcp"
+  from_port         = 22
+  to_port           = 22
+  cidr_ipv4         = each.value
+}
+
+resource "aws_vpc_security_group_egress_rule" "all" {
+  for_each          = aws_security_group.node
+  security_group_id = each.value.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "-1"
 }

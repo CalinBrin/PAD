@@ -1,29 +1,30 @@
 #!/bin/bash
 # pad-deploy <release>: installs a release (a Git commit) on this instance.
 #
-# Run by the CD job and by scripts/deploy.sh through AWS Systems Manager, and
-# by cloud-init at the first boot. Steps:
-#   1. download s3://$PAD_BUCKET/releases/<release>/pad-linux-arm64.tar.gz and
-#      check its SHA-256 (once: a release already present is reused);
+# scripts/deploy.sh (or the CD job) copies the release over SSH to
+#   /opt/pad/incoming/<release>.tar.gz (+ .sha256)
+# and runs `sudo pad-deploy <release>`. Steps:
+#   1. check the SHA-256 and unpack the release (once: a release already
+#      present is reused);
 #   2. point /opt/pad/current at it;
-#   3. restart the services of this node ONE AT A TIME, each only after the
-#      previous one is up again (the proxy keeps serving from the other
-#      replicas while one restarts);
-#   4. a service that does not come up with the new build -> every service
-#      goes back to the previous release and the command fails (exit 1),
-#      which stops the deployment of the other nodes.
+#   3. dw-a only: create or update the Cassandra schema (idempotent);
+#   4. restart the services of this node ONE AT A TIME, each only after the
+#      previous one is up again with the new build (the proxy keeps serving
+#      from the other replicas while one restarts);
+#   5. a service that does not come up -> every service goes back to the
+#      previous release and the command fails (exit 1), which stops the
+#      deployment of the other nodes.
 set -euo pipefail
 
 REL=${1:?usage: pad-deploy <release>}
 [[ $REL =~ ^[0-9a-zA-Z._-]+$ ]] || { echo "invalid release name: $REL" >&2; exit 2; }
 # shellcheck disable=SC1091
-source /etc/pad/node.env # PAD_NODE, PAD_BUCKET, PAD_SERVICES, AWS_REGION
-export AWS_REGION
+source /etc/pad/node.env # PAD_NODE, PAD_SERVICES, PAD_MIGRATE
 
 ROOT=/opt/pad
 DIR=$ROOT/releases/$REL
-ART=pad-linux-arm64.tar.gz
-WAIT=${PAD_WAIT:-60} # seconds a service has to come up
+IN=$ROOT/incoming/$REL.tar.gz
+WAIT=${PAD_WAIT:-90} # seconds a service has to come up
 
 log() { echo "$(date -u +%FT%TZ) [$PAD_NODE] $*"; }
 
@@ -33,7 +34,7 @@ envval() { sed -n "s/^$2=//p" "/etc/pad/$1.env" | head -n1; }
 # up <service> <release>: the service answers on its health URL (and reports
 # the expected build), or at least stays running when it has no HTTP port
 up() {
-	local svc=$1 rel=$2 url versioned
+	local svc=$1 rel=$2 url versioned body
 	url=$(envval "$svc" PAD_HEALTH)
 	versioned=$(envval "$svc" PAD_VERSIONED)
 	for _ in $(seq "$WAIT"); do
@@ -66,25 +67,36 @@ restart_all() {
 	done
 }
 
-# 1. download and verify
+# 1. verify and unpack
 if [[ ! -d $DIR/bin ]]; then
-	tmp=$(mktemp -d)
-	trap 'rm -rf "$tmp"' EXIT
-	log "downloading release $REL"
-	aws s3 cp --only-show-errors "s3://$PAD_BUCKET/releases/$REL/$ART" "$tmp/$ART"
-	aws s3 cp --only-show-errors "s3://$PAD_BUCKET/releases/$REL/$ART.sha256" "$tmp/$ART.sha256"
-	(cd "$tmp" && sha256sum --check --status "$ART.sha256") || { log "checksum mismatch"; exit 1; }
+	[[ -f $IN && -f $IN.sha256 ]] || { log "$IN not found: copy the release first (scripts/deploy.sh)"; exit 1; }
+	want=$(cut -d' ' -f1 "$IN.sha256")
+	got=$(sha256sum "$IN" | cut -d' ' -f1)
+	[[ $want == "$got" ]] || { log "checksum mismatch for $IN"; exit 1; }
 	rm -rf "$DIR.partial" && mkdir -p "$DIR.partial"
-	tar -xzf "$tmp/$ART" -C "$DIR.partial"
+	tar -xzf "$IN" -C "$DIR.partial"
 	chmod -R a+rX "$DIR.partial"
 	mv -T "$DIR.partial" "$DIR"
+	log "release $REL unpacked"
 fi
+rm -f "$IN" "$IN.sha256"
 
 # 2. switch
 PREV=$(cat $ROOT/RELEASE 2>/dev/null || true)
 ln -sfn "$DIR" $ROOT/current.new && mv -T $ROOT/current.new $ROOT/current
 
-# 3. rolling restart, 4. rollback
+# 3. schema (waits for Cassandra, at most 5 minutes)
+if [[ -n ${PAD_MIGRATE:-} ]]; then
+	log "creating / updating the Cassandra schema"
+	(
+		set -a
+		# shellcheck disable=SC1090
+		source <(grep -E '^(CASSANDRA_[A-Z_]+|LOG_FORMAT)=' "/etc/pad/$PAD_MIGRATE.env")
+		exec runuser -u pad -- "$ROOT/current/bin/datawarehouse" -migrate
+	) || { log "schema migration failed"; exit 1; }
+fi
+
+# 4. rolling restart, 5. rollback
 if restart_all "$REL"; then
 	echo "$REL" >$ROOT/RELEASE
 	# keep the last 3 releases

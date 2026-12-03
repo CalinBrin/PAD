@@ -1,8 +1,9 @@
-# Cost guard: e-mail alerts when the month's spend (or its forecast) reaches
-# 50%, 80% and 100% of the budget. On the AWS Free plan the credits pay;
-# these alerts show how fast they are used.
+# Optional cost guard (var.budget_email): e-mail alerts when the month's
+# spend, or its forecast, reaches 50%, 80% and 100% of the budget. On the
+# Free plan the credits pay; the alerts show how fast they are used.
 
 resource "aws_budgets_budget" "monthly" {
+  count        = var.budget_email == "" ? 0 : 1
   name         = "${var.project}-monthly"
   budget_type  = "COST"
   limit_amount = tostring(var.budget_limit_usd)

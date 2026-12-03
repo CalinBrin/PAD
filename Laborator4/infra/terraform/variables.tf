@@ -1,5 +1,5 @@
 variable "region" {
-  description = "AWS region"
+  description = "AWS region (the Free plan allows only the region of its project)"
   type        = string
   default     = "eu-north-1"
 }
@@ -10,16 +10,22 @@ variable "project" {
   default     = "pad-lab4"
 }
 
-variable "instance_type" {
-  description = "EC2 type of the 3 instances (Graviton, arm64: the binaries are built for linux/arm64)"
+variable "app_instance_type" {
+  description = "EC2 type of edge and dw (Graviton, arm64: the binaries are built for linux/arm64; free-tier eligible)"
   type        = string
   default     = "t4g.micro"
 }
 
-variable "cache_node_type" {
-  description = "ElastiCache node type"
+variable "db_instance_type" {
+  description = "EC2 type of the Cassandra instance (2 GB: a 512 MB heap plus swap; free-tier eligible)"
   type        = string
-  default     = "cache.t4g.micro"
+  default     = "t4g.small"
+}
+
+variable "ssh_cidrs" {
+  description = "addresses allowed to SSH to the edge instance (deployments; keys are pushed for 60 s by EC2 Instance Connect)"
+  type        = list(string)
+  default     = ["0.0.0.0/0"] # GitHub-hosted runners have no fixed addresses
 }
 
 variable "github_repository" {
@@ -35,20 +41,15 @@ variable "create_github_oidc_provider" {
 }
 
 variable "budget_email" {
-  description = "e-mail address of the budget alerts"
+  description = "e-mail address of the budget alerts (empty: no budget)"
   type        = string
+  default     = ""
 }
 
 variable "budget_limit_usd" {
   description = "monthly budget in USD (alerts at 50%, 80% and 100%, actual and forecast)"
   type        = number
   default     = 10
-}
-
-variable "release" {
-  description = "release installed at the first boot if the bucket already holds it (normally empty: CI/CD or scripts/deploy.sh install the release)"
-  type        = string
-  default     = ""
 }
 
 variable "source_seed_count" {

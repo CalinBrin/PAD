@@ -1,0 +1,24 @@
+# Cassandra 5 on the db instance: the official image, run by Docker, kept
+# alive by systemd. Data on the instance disk (/var/lib/cassandra). CQL only
+# on the private address: the security group lets the dw instance in.
+# Heap 512 MB: the instance has 2 GB of memory plus 2 GB of swap.
+[Unit]
+Description=PAD Lab 4 Cassandra
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f cassandra
+ExecStart=/usr/bin/docker run --name cassandra --rm \
+  -p 10.40.0.13:9042:9042 \
+  -v /var/lib/cassandra:/var/lib/cassandra \
+  -e CASSANDRA_CLUSTER_NAME=pad-lab4 \
+  -e MAX_HEAP_SIZE=512M -e HEAP_NEWSIZE=100M \
+  cassandra:5.0.2
+ExecStop=/usr/bin/docker stop -t 60 cassandra
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
