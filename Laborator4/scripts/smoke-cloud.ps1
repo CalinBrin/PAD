@@ -25,9 +25,12 @@ Check 'GET /employees/emp-j-001' ($r.Status -eq 200) ('HTTP ' + $r.Status)
 
 Write-Host '2. Round robin over the 3 replicas (dw-1, dw-2 on dw-a; dw-3 on dw-b)'
 $seen = @{}
-# the source nodes and ingest use the proxy at the same time and take turns
-# of the round robin too: up to 30 requests, until the 3 replicas answered
+# the source nodes poll through the proxy at a regular pace and take turns of
+# the round robin too; requests sent at a regular pace as well can lock in
+# phase with them and skip the same replica every time. A random pause breaks
+# the lock; up to 30 requests.
 for ($i = 0; $i -lt 30 -and $seen.Count -lt 3; $i++) {
+    Start-Sleep -Milliseconds (Get-Random -Minimum 0 -Maximum 500)
     $u = Hdr (Http GET "$P/employees/emp-j-002" '' @{ 'Cache-Control' = 'no-cache' }) 'x-upstream'
     if ($u) { $seen[$u] = $true }
 }
