@@ -1,4 +1,4 @@
-# 2026-12-03T19:09:33Z  scripts/smoke-cloud.sh http://ec2-13-60-5-99.eu-north-1.compute.amazonaws.com  (release )
+# 2026-12-03T19:09:33Z  scripts/smoke-cloud.sh http://ec2-13-60-5-99.eu-north-1.compute.amazonaws.com  (release c942adb84b41)
 smoke test of http://ec2-13-60-5-99.eu-north-1.compute.amazonaws.com
 1. The proxy answers and the source nodes have seeded the warehouse
   [OK]   GET /employees/emp-j-001  HTTP 200
