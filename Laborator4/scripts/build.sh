@@ -38,7 +38,10 @@ echo "building release $REL (linux/arm64)"
 echo "$REL" >"$STAGE/RELEASE"
 
 ART=pad-linux-arm64.tar.gz
-tar -czf "$OUT/$ART" -C "$STAGE" bin RELEASE
+# no macOS extended attributes in the archive (GNU tar on Linux would warn)
+xattrs=()
+tar --no-xattrs -cf /dev/null -T /dev/null 2>/dev/null && xattrs=(--no-xattrs)
+COPYFILE_DISABLE=1 tar "${xattrs[@]}" -czf "$OUT/$ART" -C "$STAGE" bin RELEASE
 (cd "$OUT" && if command -v sha256sum >/dev/null; then sha256sum "$ART"; else shasum -a 256 "$ART"; fi) >"$OUT/$ART.sha256"
 rm -rf "$STAGE"
 echo "$OUT/$ART"

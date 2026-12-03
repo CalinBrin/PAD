@@ -51,10 +51,10 @@ resource "aws_security_group" "node" {
 
 locals {
   ingress = {
-    edge_http = { sg = "edge", port = [80, 80], cidr = ["0.0.0.0/0"], from = null, what = "clients -> smart proxy" }
-    dw_data   = { sg = "dw", port = [8000, 9002], cidr = [], from = "edge", what = "proxy -> dw-1..3 (data 8000-8002, admin 9000-9002)" }
+    edge_http = { sg = "edge", port = [80, 80], cidr = ["0.0.0.0/0"], from = null, what = "clients to the smart proxy" }
+    dw_data   = { sg = "dw", port = [8000, 9002], cidr = [], from = "edge", what = "proxy to dw-1..3 (data 8000-8002, admin 9000-9002)" }
     dw_ssh    = { sg = "dw", port = [22, 22], cidr = [], from = "edge", what = "SSH through edge (deployments)" }
-    db_cql    = { sg = "db", port = [9042, 9042], cidr = [], from = "dw", what = "dw replicas -> Cassandra (CQL)" }
+    db_cql    = { sg = "db", port = [9042, 9042], cidr = [], from = "dw", what = "dw replicas to Cassandra (CQL)" }
     db_ssh    = { sg = "db", port = [22, 22], cidr = [], from = "edge", what = "SSH through edge (administration)" }
   }
   ssh_rules = { for i, c in var.ssh_cidrs : "edge_ssh_${i}" => c }
