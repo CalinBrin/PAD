@@ -25,7 +25,9 @@ Check 'GET /employees/emp-j-001' ($r.Status -eq 200) ('HTTP ' + $r.Status)
 
 Write-Host '2. Round robin over the 3 replicas (dw-1, dw-2 on dw-a; dw-3 on dw-b)'
 $seen = @{}
-for ($i = 0; $i -lt 9; $i++) {
+# the source nodes and ingest use the proxy at the same time and take turns
+# of the round robin too: up to 30 requests, until the 3 replicas answered
+for ($i = 0; $i -lt 30 -and $seen.Count -lt 3; $i++) {
     $u = Hdr (Http GET "$P/employees/emp-j-002" '' @{ 'Cache-Control' = 'no-cache' }) 'x-upstream'
     if ($u) { $seen[$u] = $true }
 }

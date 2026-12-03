@@ -29,10 +29,15 @@ done
 check "GET /employees/emp-j-001" $? "HTTP $code"
 
 echo "2. Round robin over the 3 replicas (dw-1, dw-2 on dw-a; dw-3 on dw-b)"
-seen=$(for _ in 1 2 3 4 5 6 7 8 9; do
-	hdr "$(get -H 'Cache-Control: no-cache' "$P/employees/emp-j-002")" X-Upstream
-	echo
-done | sort -u | tr '\n' ' ')
+# the source nodes and ingest use the proxy at the same time and take turns
+# of the round robin too: up to 30 requests, until the 3 replicas answered
+seen=""
+for _ in $(seq 1 30); do
+	u=$(hdr "$(get -H 'Cache-Control: no-cache' "$P/employees/emp-j-002")" X-Upstream)
+	[ -n "$u" ] && seen=$(printf '%s\n%s\n' "$seen" "$u" | grep -v '^$' | sort -u)
+	[ "$(printf '%s\n' "$seen" | grep -c .)" -ge 3 ] && break
+done
+seen=$(printf '%s\n' "$seen" | tr '\n' ' ')
 [ "$(echo $seen | wc -w | tr -d ' ')" -eq 3 ]
 check "requests spread over the 3 replicas" $? "$seen"
 
