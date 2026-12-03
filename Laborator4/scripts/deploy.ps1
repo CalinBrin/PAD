@@ -9,7 +9,7 @@ param([string]$Release = '')
 # commands into errors; failures are detected with $LASTEXITCODE instead
 $ErrorActionPreference = 'Continue'
 $Lab = Split-Path -Parent $PSScriptRoot
-if (-not $env:AWS_REGION) { $env:AWS_REGION = 'eu-central-1' }
+if (-not $env:AWS_REGION) { $env:AWS_REGION = 'eu-north-1' }
 $env:AWS_PAGER = ''
 $Project = 'pad-lab4'
 if ($env:PROJECT) { $Project = $env:PROJECT }

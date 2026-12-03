@@ -1,4 +1,4 @@
-# PAD Lab 4: the Lab 3 system in AWS (eu-central-1).
+# PAD Lab 4: the Lab 3 system in AWS (eu-north-1).
 #
 #   terraform init
 #   terraform apply   -var budget_email=<you@example.com>   (~5 min; ElastiCache is the slowest)

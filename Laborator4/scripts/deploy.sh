@@ -11,11 +11,11 @@
 #   5. scripts/smoke-cloud.sh against the public URL
 #
 # Needs: Go, the AWS CLI with credentials (aws configure, or the OIDC role in
-# CI), and `terraform apply` done once. Region: AWS_REGION (eu-central-1).
+# CI), and `terraform apply` done once. Region: AWS_REGION (eu-north-1).
 set -euo pipefail
 
 LAB=$(cd "$(dirname "$0")/.." && pwd)
-export AWS_REGION=${AWS_REGION:-eu-central-1} AWS_PAGER=""
+export AWS_REGION=${AWS_REGION:-eu-north-1} AWS_PAGER=""
 PROJECT=${PROJECT:-pad-lab4}
 NODES=(dw-a dw-b edge)
 

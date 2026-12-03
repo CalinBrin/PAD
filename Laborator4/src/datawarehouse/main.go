@@ -34,7 +34,7 @@ func main() {
 		Consistency: logx.Env("CASSANDRA_CONSISTENCY", "QUORUM"),
 		Timeout:     logx.EnvDuration("CASSANDRA_TIMEOUT", 2*time.Second),
 		Keyspaces:   kind == "keyspaces",
-		Region:      logx.Env("AWS_REGION", "eu-central-1"),
+		Region:      logx.Env("AWS_REGION", "eu-north-1"),
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -31,7 +31,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  AWS_REGION: eu-central-1
+  AWS_REGION: eu-north-1
   # output github_deploy_role_arn of `terraform apply` (not a secret)
   AWS_ROLE_ARN: arn:aws:iam::ACCOUNT_ID:role/pad-lab4-github-deploy
 
