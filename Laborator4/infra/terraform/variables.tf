@@ -34,6 +34,12 @@ variable "github_repository" {
   default     = "CalinBrin/PAD"
 }
 
+variable "github_immutable_subject" {
+  description = "subject prefix when the repository uses GitHub immutable subject claims (gh api repos/<owner>/<repo>/actions/oidc/customization/sub); empty if it does not"
+  type        = string
+  default     = "repo:CalinBrin@204615760/PAD@1409236157"
+}
+
 variable "create_github_oidc_provider" {
   description = "false if the account already has the token.actions.githubusercontent.com OIDC provider"
   type        = bool

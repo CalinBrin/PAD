@@ -34,7 +34,12 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/main"]
+      # the classic subject, and the immutable one (owner and repository ids)
+      # that CalinBrin/PAD uses: GitHub sends one or the other
+      values = compact([
+        "repo:${var.github_repository}:ref:refs/heads/main",
+        var.github_immutable_subject == "" ? "" : "${var.github_immutable_subject}:ref:refs/heads/main",
+      ])
     }
   }
 }
