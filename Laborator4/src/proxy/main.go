@@ -38,7 +38,11 @@ func main() {
 	var c *cache.Redis
 	var reg *proxy.Registry
 	if addr := logx.Env("REDIS_ADDR", ""); addr != "" {
-		c = cache.NewRedis(addr, logx.EnvDuration("REDIS_TIMEOUT", 200*time.Millisecond))
+		var opts []cache.Option
+		if logx.EnvBool("REDIS_TLS", false) {
+			opts = append(opts, cache.WithTLS()) // Amazon ElastiCache, encryption in transit
+		}
+		c = cache.NewRedis(addr, logx.EnvDuration("REDIS_TIMEOUT", 200*time.Millisecond), opts...)
 		defer c.Close()
 		reg = proxy.NewRegistry(id, c.Client(), log)
 		go reg.Run(ctx)

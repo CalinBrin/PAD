@@ -14,10 +14,12 @@ package cache
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -59,20 +61,35 @@ type Redis struct {
 	OnFlush func(keys []string)
 }
 
+// Option changes how NewRedis connects.
+type Option func(*redis.Options)
+
+// WithTLS encrypts the connection (Amazon ElastiCache with encryption in
+// transit: the server certificate is verified against the host name of addr).
+func WithTLS() Option {
+	return func(o *redis.Options) {
+		host, _, _ := strings.Cut(o.Addr, ":")
+		o.TLSConfig = &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	}
+}
+
 // NewRedis connects lazily to addr (host:port).
-func NewRedis(addr string, timeout time.Duration) *Redis {
+func NewRedis(addr string, timeout time.Duration, opts ...Option) *Redis {
 	if timeout <= 0 {
 		timeout = 200 * time.Millisecond
 	}
-	c := redis.NewClient(&redis.Options{
+	o := &redis.Options{
 		Addr:         addr,
 		DialTimeout:  timeout,
 		ReadTimeout:  timeout,
 		WriteTimeout: timeout,
 		PoolSize:     64,
 		MaxRetries:   0,
-	})
-	return &Redis{c: c, Backoff: 500 * time.Millisecond, pending: map[string]bool{}}
+	}
+	for _, opt := range opts {
+		opt(o)
+	}
+	return &Redis{c: redis.NewClient(o), Backoff: 500 * time.Millisecond, pending: map[string]bool{}}
 }
 
 // Client exposes the Redis client (the client registry uses the same server).

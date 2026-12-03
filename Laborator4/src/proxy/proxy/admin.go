@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"time"
 
+	"pad-lab4/src/common/httpx"
 	"pad-lab4/src/proxy/balancer"
 )
 
@@ -92,6 +94,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (p *Proxy) AdminHandler(l *LimitListener) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	host, _ := os.Hostname()
+	mux.HandleFunc("GET /version", httpx.VersionHandler("proxy", host))
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		for _, b := range p.pool.Backends() {
 			if b.Healthy() {

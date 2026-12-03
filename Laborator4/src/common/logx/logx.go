@@ -101,3 +101,8 @@ func EnvList(key, def string) []string {
 	}
 	return out
 }
+
+// Version identifies the build: the Git commit, set when the binaries are
+// built for the cloud (-ldflags "-X pad-lab4/src/common/logx.Version=<sha>",
+// scripts/build.sh). The deployment checks it on every instance (GET /version).
+var Version = "dev"

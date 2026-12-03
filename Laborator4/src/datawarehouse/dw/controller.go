@@ -74,6 +74,7 @@ func (c *Controller) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("GET /readyz", c.readyz)
+	mux.HandleFunc("GET /version", httpx.VersionHandler("dw", c.cfg.Node))
 	return httpx.Middleware(c.log, c.served(mux))
 }
 

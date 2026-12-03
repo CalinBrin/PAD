@@ -40,6 +40,10 @@ type CassandraConfig struct {
 	Keyspace    string
 	Consistency string // QUORUM by default
 	Timeout     time.Duration
+	// Keyspaces connects to Amazon Keyspaces instead of a Cassandra cluster
+	// (keyspaces.go); Region selects its endpoint.
+	Keyspaces bool
+	Region    string
 }
 
 // Cassandra stores the employees in one Cassandra keyspace shared by every
@@ -47,8 +51,16 @@ type CassandraConfig struct {
 // `IF NOT EXISTS` / `IF version = ?`, so two replicas writing the same
 // employee at the same time cannot both win.
 type Cassandra struct {
-	s *gocql.Session
+	s         *gocql.Session
+	keyspaces bool
+	// consistency of the read that resolves a lost LWT answer: SERIAL on
+	// Cassandra, LOCAL_QUORUM on Keyspaces (no SERIAL reads there)
+	resolveCL gocql.Consistency
 }
+
+// ClusterConfig returns the driver configuration for cfg (the tests check
+// the Amazon Keyspaces settings with it).
+func ClusterConfig(cfg CassandraConfig) *gocql.ClusterConfig { return cluster(cfg) }
 
 func cluster(cfg CassandraConfig) *gocql.ClusterConfig {
 	c := gocql.NewCluster(cfg.Hosts...)
@@ -65,6 +77,9 @@ func cluster(cfg CassandraConfig) *gocql.ClusterConfig {
 	}
 	c.SerialConsistency = gocql.LocalSerial
 	c.RetryPolicy = &gocql.SimpleRetryPolicy{NumRetries: 1}
+	if cfg.Keyspaces {
+		keyspacesCluster(c, cfg)
+	}
 	return c
 }
 
@@ -76,7 +91,11 @@ func OpenCassandra(cfg CassandraConfig) (*Cassandra, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	return &Cassandra{s: s}, nil
+	cs := &Cassandra{s: s, keyspaces: cfg.Keyspaces, resolveCL: gocql.Consistency(gocql.Serial)}
+	if cfg.Keyspaces {
+		cs.resolveCL = gocql.LocalQuorum
+	}
+	return cs, nil
 }
 
 // Migrate creates the keyspace and the tables, waiting for Cassandra to start.
@@ -149,25 +168,33 @@ func (c *Cassandra) Get(ctx context.Context, id string) (model.Employee, error) 
 
 // List pages in Cassandra token order (stable while the data does not change).
 // Cassandra has no OFFSET: the rows before offset are read and skipped, which
-// is fine for the sizes of this laboratory (limit <= 100).
+// is fine for the sizes of this laboratory (limit <= 100). Keyspaces has no
+// COUNT(*): there the whole table is scanned and the rows are counted.
 func (c *Cassandra) List(ctx context.Context, offset, limit int) ([]model.Employee, int, error) {
-	var total int
-	if err := c.s.Query(`SELECT COUNT(*) FROM employees`).WithContext(ctx).Scan(&total); err != nil {
-		return nil, 0, wrap(err)
+	total := -1
+	if !c.keyspaces {
+		if err := c.s.Query(`SELECT COUNT(*) FROM employees`).WithContext(ctx).Scan(&total); err != nil {
+			return nil, 0, wrap(err)
+		}
 	}
 	it := c.s.Query(`SELECT ` + cols + ` FROM employees`).WithContext(ctx).PageSize(500).Iter()
 	out := []model.Employee{}
-	for i := 0; len(out) < limit; i++ {
+	rows := 0
+	for total < 0 || len(out) < limit {
 		e, ok := scanEmployee(it)
 		if !ok {
 			break
 		}
-		if i >= offset {
+		if rows >= offset && len(out) < limit {
 			out = append(out, e)
 		}
+		rows++
 	}
 	if err := it.Close(); err != nil {
 		return nil, 0, wrap(err)
+	}
+	if total < 0 {
+		total = rows
 	}
 	return out, total, nil
 }
@@ -221,7 +248,7 @@ func (c *Cassandra) resolveCAS(ctx context.Context, e model.Employee, expected i
 	var at time.Time
 	var by string
 	err := c.s.Query(`SELECT version, updated_at, updated_by FROM employees WHERE id = ?`, e.ID).
-		Consistency(gocql.Consistency(gocql.Serial)).WithContext(ctx).Scan(&ver, &at, &by)
+		Consistency(c.resolveCL).WithContext(ctx).Scan(&ver, &at, &by)
 	switch {
 	case errors.Is(err, gocql.ErrNotFound) && expected == 0:
 		return ErrConflict // the insert was not applied
@@ -237,9 +264,11 @@ func (c *Cassandra) resolveCAS(ctx context.Context, e model.Employee, expected i
 
 func (c *Cassandra) ChangedSince(ctx context.Context, since time.Time, max int) ([]model.Employee, error) {
 	q := c.s.Query(`SELECT `+cols+` FROM employees WHERE updated_at > ?`, since)
-	if since.Before(time.Unix(0, 0)) {
-		// first pull (no cursor): every row. Cassandra 5.0.2 SAI fails on a
-		// range bound before the epoch (year 1, Go's zero time).
+	// first pull (no cursor): every row. Cassandra 5.0.2 SAI fails on a range
+	// bound before the epoch (year 1, Go's zero time). Keyspaces has no
+	// secondary index: the table is scanned and filtered here.
+	scan := since.Before(time.Unix(0, 0)) || c.keyspaces
+	if scan {
 		q = c.s.Query(`SELECT ` + cols + ` FROM employees`)
 	}
 	it := q.WithContext(ctx).PageSize(500).Iter()
@@ -248,6 +277,9 @@ func (c *Cassandra) ChangedSince(ctx context.Context, since time.Time, max int) 
 		e, ok := scanEmployee(it)
 		if !ok {
 			break
+		}
+		if scan && !e.UpdatedAt.After(since) {
+			continue
 		}
 		out = append(out, e)
 	}

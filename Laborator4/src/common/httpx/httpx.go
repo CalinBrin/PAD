@@ -224,3 +224,14 @@ func Middleware(log *slog.Logger, next http.Handler) http.Handler {
 }
 
 func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
+
+// VersionHandler answers GET /version with the build of this process and the
+// node name: the deployment uses it to check that every instance runs the
+// commit it just installed.
+func VersionHandler(component, node string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]string{"component": component, "node": node, "version": logx.Version})
+	}
+}

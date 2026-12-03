@@ -1,5 +1,9 @@
 // Command datawarehouse is one replica of the data warehouse (DW).
 // `datawarehouse -migrate` creates the Cassandra schema and exits.
+//
+// DW_STORE selects the database: cassandra (docker compose, the 3 nodes of
+// Lab 3), keyspaces (Amazon Keyspaces, in AWS; the schema is created by
+// Terraform) or memory (one replica, tests).
 package main
 
 import (
@@ -23,15 +27,22 @@ func main() {
 
 	node := logx.Env("DW_NODE_NAME", "dw")
 	log := logx.New("dw").With("node", node)
+	kind := logx.Env("DW_STORE", "cassandra")
 	ccfg := store.CassandraConfig{
 		Hosts:       logx.EnvList("CASSANDRA_HOSTS", "localhost"),
 		Keyspace:    logx.Env("CASSANDRA_KEYSPACE", "pad_lab4"),
 		Consistency: logx.Env("CASSANDRA_CONSISTENCY", "QUORUM"),
 		Timeout:     logx.EnvDuration("CASSANDRA_TIMEOUT", 2*time.Second),
+		Keyspaces:   kind == "keyspaces",
+		Region:      logx.Env("AWS_REGION", "eu-central-1"),
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if *migrate && ccfg.Keyspaces {
+		log.Info("Amazon Keyspaces: the schema is created by Terraform, nothing to migrate")
+		return
+	}
 	if *migrate {
 		mctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
@@ -44,7 +55,7 @@ func main() {
 	}
 
 	var st store.Store
-	if logx.Env("DW_STORE", "cassandra") == "memory" {
+	if kind == "memory" {
 		st = store.NewMemory()
 		log.Warn("in-memory store: data is not shared between replicas")
 	} else {
@@ -54,7 +65,7 @@ func main() {
 				st = c
 				break
 			}
-			log.Warn("cassandra not reachable, retrying", "error", err)
+			log.Warn("database not reachable, retrying", "store", kind, "error", err)
 			select {
 			case <-ctx.Done():
 				return
