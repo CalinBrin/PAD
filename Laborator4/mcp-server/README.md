@@ -38,7 +38,7 @@ GATEWAY_URL=http://ec2-....compute.amazonaws.com uv run test_client.py   # test 
 ./register.sh                             # înregistrează serverul cu adresa curentă
 ```
 
-Apoi **închide complet Claude Desktop** (Cmd+Q; pe Windows din iconița de lângă ceas → Quit) și redeschide-l. În meniul de instrumente apare `PAD Employees`. Întreabă de exemplu „Ce angajați avem în departamentul IT?” și permite apelul.
+Apoi **închide complet Claude Desktop** (Cmd+Q; pe Windows din iconița de lângă ceas → Quit) și redeschide-l. Serverul pornește odată cu Claude Desktop (logul: `~/Library/Logs/Claude/mcp-server-PAD Employees.log`). Într-un chat nou întreabă de exemplu „Ce angajați avem în departamentul IT?” și permite apelul (Allow): în conversație apare căsuța instrumentului, cu argumentele și răspunsul gateway-ului. „Ce instrumente MCP ai de la PAD Employees?” arată lista instrumentelor.
 
 **Adresa gateway-ului se schimbă la fiecare `power.sh on`**, deci după fiecare pornire rulează din nou `./register.sh` și redeschide Claude Desktop. `register.sh` scrie în `~/Library/Application Support/Claude/claude_desktop_config.json` (Windows: `%APPDATA%\Claude\claude_desktop_config.json`) intrarea `PAD Employees` cu `GATEWAY_URL` în `env`. Claude Desktop pornește serverul în propriul proces, fără variabilele din terminal.
 
@@ -79,7 +79,7 @@ Verificare rapidă fără Claude Desktop: `uv run mcp dev server.py` deschide MC
 | Ce vezi | Cauza | Ce faci |
 |---|---|---|
 | „Gateway-ul ... nu poate fi contactat” | AWS e oprit sau adresa e veche | `../scripts/power.sh on`, `./register.sh`, redeschide Claude Desktop |
-| instrumentele nu apar în Claude Desktop | aplicația nu a fost închisă complet | Cmd+Q / Quit din tray, apoi redeschide |
+| Claude spune că nu are instrumentele | aplicația nu a fost închisă complet după `register.sh` | Cmd+Q / Quit din tray, apoi redeschide; logul de mai sus trebuie să conțină `tools/list` |
 | `404` | id inexistent | `search_employees` sau `list_employees` pentru id-uri reale |
 | `400` | câmp invalid (de exemplu email fără `@`, salariu negativ) | mesajul din eroare spune câmpul |
 | Logurile serverului | | macOS: `~/Library/Logs/Claude/mcp-server-PAD Employees.log` |
