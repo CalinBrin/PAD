@@ -1,0 +1,8 @@
+[project]
+name = "pad-mcp"
+version = "0.1.0"
+description = "Server MCP pentru aplicatia PAD Lab 4 (angajati); comunica doar cu gateway-ul (proxy-ul)"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp[cli]>=2.3.0,<3",
+]

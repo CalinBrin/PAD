@@ -11,6 +11,7 @@ Sistemul din **Lab 3** (proxy smart + 3 replici data warehouse + Cassandra + Red
 | **IaC** (automatizarea provizionării) | +1 | `infra/terraform/`: rețea, firewall, 4 instanțe configurate complet la prima pornire (cloud-init), rolul pentru GitHub. `terraform apply` ridică totul, `terraform destroy` șterge totul |
 | Înlocuirea VM-urilor cu containere (ECS) | +1 | nu: ECS nu e disponibil pe AWS Free plan (ADR 0102) |
 | Servicii gestionate în locul SGBD/cache/broker | +1 | nu: Keyspaces, ElastiCache, DynamoDB, RDS, SQS nu sunt disponibile pe Free plan (verificat, ADR 0102). Codul are deja suportul pentru Keyspaces și ElastiCache (`DW_STORE=keyspaces`, `REDIS_TLS`), testat |
+| **Bonus: server MCP** | +1 | `mcp-server/`: Claude Desktop folosește aplicația prin 5 instrumente (listare, detalii, căutare, adăugare, modificare), doar prin gateway (proxy). Detalii: `mcp-server/README.md` |
 
 Precondiția „Executați proiectul Nr. 2” = Lab 3 din acest repository (`../Laborator3`, tag `lab3-v1.1`).
 
@@ -69,7 +70,8 @@ src/, tests/, contracts/   codul și testele din Lab 3 (modul pad-lab4), plus:
   tests/unit/cloud_test.go               testele pentru cele de mai sus
 infra/terraform/           IaC: main, network, compute, iam, budget, outputs
   files/                   cloud-init, unitatea systemd pad@.service, pad-deploy, pad-cassandra.service
-scripts/                   build, deploy, smoke-cloud, demo-cloud (.sh și .ps1)
+scripts/                   build, deploy, smoke-cloud, demo-cloud, power (.sh și .ps1)
+mcp-server/                bonus: server MCP (Python) pentru Claude Desktop
 docs/                      adr/ (0101-0104), diagrams.md, runbook.md, evidence/
 ../.github/workflows/lab4.yml   CI/CD (GitHub îl citește doar din rădăcina repository-ului)
 docker-compose*.yml        rularea locală, ca în Lab 3
