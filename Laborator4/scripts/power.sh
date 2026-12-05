@@ -5,13 +5,15 @@
 #   off     stops the 4 EC2 instances. The disks stay (data, installed release):
 #           ~0.10 USD/day instead of ~1 USD/day.
 #   on      starts them; every service starts by itself (systemd), Cassandra
-#           first on db, the replicas retry until it answers. Waits until the
-#           application answers through the public address and prints it (the
-#           public address changes at every start).
+#           first on db, the replicas retry until it answers. Fetches the API
+#           token and the CA certificate (scripts/creds.sh), waits until the
+#           application answers through the public address (HTTPS) and prints
+#           it (the public address changes at every start).
 #   status  state and address of each instance.
 #
-# Needs only the AWS CLI (aws configure). Windows: scripts\power.ps1.
+# Needs only the AWS CLI v2 (aws configure) and ssh. Windows: scripts\power.ps1.
 set -euo pipefail
+LAB=$(cd "$(dirname "$0")/.." && pwd)
 export AWS_REGION=${AWS_REGION:-eu-north-1} AWS_PAGER=""
 PROJECT=${PROJECT:-pad-lab4}
 
@@ -29,7 +31,12 @@ url() {
 	local dns
 	dns=$(aws ec2 describe-instances --filters "Name=tag:Project,Values=$PROJECT" "Name=tag:Node,Values=edge" \
 		"Name=instance-state-name,Values=running" --query 'Reservations[].Instances[].PublicDnsName' --output text)
-	[[ -n $dns ]] && echo "http://$dns"
+	[[ -n $dns ]] && echo "https://$dns"
+}
+# code <url>: HTTP status of GET /employees/emp-j-001 with the token (000: no answer)
+code() {
+	curl -s -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$LAB/.pad/ca.crt" \
+		-H "Authorization: Bearer $(cat "$LAB/.pad/token" 2>/dev/null)" "$1/employees/emp-j-001" || true
 }
 
 case ${1:-status} in
@@ -79,10 +86,13 @@ on)
 	aws ec2 wait instance-running --instance-ids $all
 	status
 	U=$(url)
+	echo "fetching the API token and the CA certificate (scripts/creds.sh)..."
+	"$LAB/scripts/creds.sh"
 	echo "waiting for the application at $U (Cassandra starts in ~1-2 min)..."
 	for _ in $(seq 1 60); do
-		if [[ $(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$U/employees/emp-j-001") == 200 ]]; then
+		if [[ $(code "$U") == 200 ]]; then
 			echo "ON: $U/employees/emp-j-001"
+			echo "  curl --cacert .pad/ca.crt -H \"Authorization: Bearer \$(cat .pad/token)\" $U/employees/emp-j-001"
 			exit 0
 		fi
 		sleep 5
@@ -94,8 +104,9 @@ status)
 	status
 	U=$(url) || true
 	if [[ -n ${U:-} ]]; then
-		code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$U/employees/emp-j-001" || true)
-		echo "application: $U (GET /employees/emp-j-001 -> HTTP $code)"
+		c=$(code "$U")
+		echo "application: $U (GET /employees/emp-j-001 with the token -> HTTP $c)"
+		[[ -s $LAB/.pad/token ]] || echo "  no token yet: scripts/creds.sh"
 	else
 		echo "application: off"
 	fi

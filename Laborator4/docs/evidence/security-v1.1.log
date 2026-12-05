@@ -1,0 +1,40 @@
+# lab4-v1.1, 2026-12-05T13:56:24Z: the public entry points, checked from outside AWS
+
+## TCP ports of edge (ec2-51-20-105-82.eu-north-1.compute.amazonaws.com) from the internet
+port 22: closed (no answer)
+port 80: closed (no answer)
+port 443: open
+
+## TLS: certificate verified with the CA of the project (.pad/ca.crt)
+SSL connection using TLSv1.3 / AEAD-CHACHA20-POLY1305-SHA256 / [blank] / UNDEF
+subject: CN=ec2-51-20-105-82.eu-north-1.compute.amazonaws.com
+expire date: Mar  5 13:52:22 2027 GMT
+subjectAltName: host "ec2-51-20-105-82.eu-north-1.compute.amazonaws.com" matched cert's "ec2-51-20-105-82.eu-north-1.compute.amazonaws.com"
+issuer: CN=PAD Lab 4 private CA
+
+## without the CA: the certificate is not trusted
+curl exit 60: SSL certificate problem: unable to get local issuer certificate
+
+## without the token: 401, contract error
+HTTP/1.1 401 Unauthorized
+Www-Authenticate: Bearer realm="pad-lab4"
+{"code":"unauthorized","message":"missing or invalid bearer token","correlation_id":"5238a44bc2d44307"}
+
+## write with a wrong token: 401, nothing written
+HTTP/1.1 401 Unauthorized
+{"code":"unauthorized","message":"missing or invalid bearer token","correlation_id":"1e3099b4e6f0818e"}
+
+## with the token: 200
+HTTP 200
+
+## inbound rules of the security groups (aws ec2 describe-security-group-rules)
+  pad-lab4-edge (sg-0fd893855615a79ba) in: 22	22	None	sg-0149985518f13f015
+  pad-lab4-edge (sg-0fd893855615a79ba) in: 443	443	0.0.0.0/0	None
+  pad-lab4-dw (sg-00239306e92fd5e7f) in: 8000	9002	None	sg-0fd893855615a79ba
+  pad-lab4-dw (sg-00239306e92fd5e7f) in: 22	22	None	sg-0149985518f13f015
+  pad-lab4-db (sg-0b50a3c36bb8b51a4) in: 22	22	None	sg-0149985518f13f015
+  pad-lab4-db (sg-0b50a3c36bb8b51a4) in: 9042	9042	None	sg-00239306e92fd5e7f
+  (sg of the endpoint: sg-0149985518f13f015)
+
+## SSH goes through the EC2 Instance Connect Endpoint
+eice-0e46ee8a1341f0c73	create-complete	False

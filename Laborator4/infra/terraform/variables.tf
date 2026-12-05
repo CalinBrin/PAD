@@ -22,12 +22,6 @@ variable "db_instance_type" {
   default     = "t4g.small"
 }
 
-variable "ssh_cidrs" {
-  description = "addresses allowed to SSH to the edge instance (deployments; keys are pushed for 60 s by EC2 Instance Connect)"
-  type        = list(string)
-  default     = ["0.0.0.0/0"] # GitHub-hosted runners have no fixed addresses
-}
-
 variable "github_repository" {
   description = "owner/name of the GitHub repository whose main branch may deploy (OIDC)"
   type        = string

@@ -4,6 +4,24 @@ Clienții și nodurile sursă vorbesc **numai cu proxy-ul** (`:8080`). Un nod su
 
 Testele care fixează contractul: `tests/contract` (aceleași verificări rulate direct pe o replică și prin proxy).
 
+## Autentificare și transport (lab4-v1.1)
+
+Când proxy-ul are un token (`PROXY_TOKEN`, mereu în AWS), **fiecare cerere** trebuie să aibă antetul:
+
+```
+Authorization: Bearer <token>
+```
+
+Fără el, sau cu un token greșit, răspunsul e `401` (`code: unauthorized`, antet `WWW-Authenticate: Bearer realm="pad-lab4"`). Cererea nu ajunge la cache sau la replici.
+
+În AWS, proxy-ul se atinge din internet **doar prin HTTPS** (`https://<edge>`, portul 443, TLS 1.2+). Certificatul e semnat de autoritatea privată a proiectului. Clientul o folosește ca să verifice serverul:
+
+```bash
+curl --cacert .pad/ca.crt -H "Authorization: Bearer $(cat .pad/token)" https://<edge>/employees/emp-j-001
+```
+
+`scripts/creds.sh` aduce `ca.crt` și tokenul în `.pad/` (ADR 0105). Local, în docker compose, tokenul nu e setat, iar API-ul răspunde ca în Lab 3.
+
 ## Reprezentarea datelor (JSON / XML)
 
 Clientul alege formatul:

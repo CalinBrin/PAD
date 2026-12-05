@@ -18,7 +18,10 @@ describe() {
 	aws ec2 describe-instances --filters "Name=tag:Project,Values=$PROJECT" "Name=tag:Node,Values=$1" \
 		"Name=instance-state-name,Values=pending,running,stopping,stopped" --query "Reservations[].Instances[].$2" --output text
 }
-P="http://$(describe edge PublicDnsName)"
+P="https://$(describe edge PublicDnsName)"
+# the API needs the token and trusts the private CA (scripts/creds.sh)
+[[ -s $LAB/.pad/token && -s $LAB/.pad/ca.crt ]] || "$LAB/scripts/creds.sh" >/dev/null
+TOKEN=$(cat "$LAB/.pad/token")
 DWB=$(describe dw-b InstanceId)
 now() { date -u +%H:%M:%S; }
 say() { echo "$(now)  $*" | tee -a "$LOG"; }
@@ -27,7 +30,8 @@ say() { echo "$(now)  $*" | tee -a "$LOG"; }
 traffic() {
 	local end=$((SECONDS + $1)) h code up att
 	while ((SECONDS < end)); do
-		h=$(curl -s -o /dev/null -D - --max-time 10 -H 'Cache-Control: no-cache' -H 'X-Correlation-ID: demo-instance-down' \
+		h=$(curl -s -o /dev/null -D - --max-time 10 --cacert "$LAB/.pad/ca.crt" -H "Authorization: Bearer $TOKEN" \
+			-H 'Cache-Control: no-cache' -H 'X-Correlation-ID: demo-instance-down' \
 			-w 'code:%{http_code}\n' "$P/employees/emp-j-00$((RANDOM % 9 + 1))" | tr -d '\r')
 		code=$(sed -n 's/^code://p' <<<"$h")
 		up=$(sed -n 's/^[Xx]-[Uu]pstream: //p' <<<"$h")

@@ -3,7 +3,7 @@
 # (linux/arm64, Graviton) and packs them:
 #
 #   dist/<release>/pad-linux-arm64.tar.gz          bin/{proxy,datawarehouse,source-node,ingest,broker,client,loadgen},
-#                                                  deploy/{pad@.service,pad-deploy.sh}
+#                                                  deploy/{pad@.service,pad-deploy.sh,pad-secrets.*}
 #   dist/<release>/pad-linux-arm64.tar.gz.sha256
 #
 # release: the Git commit (12 characters) by default, with "-dirty" when the
@@ -39,7 +39,8 @@ echo "building release $REL (linux/arm64)"
 echo "$REL" >"$STAGE/RELEASE"
 # the systemd unit and the deploy script travel with the release (pad-deploy installs them)
 mkdir -p "$STAGE/deploy"
-cp "$LAB/infra/terraform/files/pad@.service" "$LAB/infra/terraform/files/pad-deploy.sh" "$STAGE/deploy/"
+cp "$LAB/infra/terraform/files/pad@.service" "$LAB/infra/terraform/files/pad-deploy.sh" \
+	"$LAB/infra/terraform/files/pad-secrets.sh" "$LAB/infra/terraform/files/pad-secrets.service" "$STAGE/deploy/"
 
 ART=pad-linux-arm64.tar.gz
 # no macOS extended attributes in the archive (GNU tar on Linux would warn)

@@ -8,7 +8,7 @@ cd ~/Documents/UTM/ANUL_IV/PAD/PAD-main/Laborator4
 
 Pe Windows, varianta fiecărui script e `powershell -ExecutionPolicy Bypass -File scripts\<nume>.ps1 ...`.
 
-**Docker nu e necesar** pentru varianta din cloud. Ai nevoie doar de `aws` (configurat cu `aws configure`) pentru pornire și oprire. Pentru deploy și recreare mai trebuie `terraform`, `go` și `ssh`, toate instalate deja pe Mac.
+**Docker nu e necesar** pentru varianta din cloud. Ai nevoie de `aws` (AWS CLI v2, configurat cu `aws configure`) și `ssh` pentru pornire, oprire și pentru token. Pentru deploy și recreare mai trebuie `terraform` și `go`, toate instalate deja pe Mac.
 
 ---
 
@@ -22,10 +22,10 @@ Pe Windows, varianta fiecărui script e `powershell -ExecutionPolicy Bypass -Fil
 
 **`off`** oprește cele 4 mașini virtuale. Discurile rămân, deci datele și aplicația instalată se păstrează.
 
-**`on`** le pornește la loc, așteaptă până aplicația răspunde și afișează adresa:
+**`on`** le pornește la loc, aduce tokenul și certificatul CA în `.pad/` (`scripts/creds.sh`), așteaptă până aplicația răspunde și afișează adresa:
 
 ```
-ON: http://ec2-51-20-98-171.eu-north-1.compute.amazonaws.com/employees/emp-j-001
+ON: https://ec2-51-20-105-82.eu-north-1.compute.amazonaws.com/employees/emp-j-001
 ```
 
 **Adresa se schimbă la fiecare pornire.** Ia-o mereu din `power.sh on` sau `power.sh status`.
@@ -46,7 +46,7 @@ Pe Free plan AWS nu poate lua bani de pe card. Creditele rămase se văd în con
 
 ```bash
 cd infra/terraform
-terraform destroy        # scrii "yes"; șterge cele 27 de resurse
+terraform destroy        # scrii "yes"; șterge cele 29 de resurse
 ```
 
 Apoi, ca push-urile pe GitHub să nu mai încerce deploy-ul, șterge marcajul din repo:
@@ -68,45 +68,54 @@ cd ../.. && ./scripts/deploy.sh
 
 ## 2. Cum testezi aplicația
 
-Ia adresa cu `./scripts/power.sh status`. Mai jos `$URL` e adresa respectivă, de exemplu `http://ec2-51-20-98-171.eu-north-1.compute.amazonaws.com`.
+Ia adresa cu `./scripts/power.sh status`. Mai jos `$URL` e adresa respectivă, de exemplu `https://ec2-51-20-105-82.eu-north-1.compute.amazonaws.com`.
+
+**Din lab4-v1.1 API-ul e protejat** (ADR 0105):
+- merge **doar prin HTTPS**; portul 80 e închis;
+- **fiecare cerere** trebuie să trimită tokenul: `Authorization: Bearer <token>`. Fără el, răspunsul e `401`.
+
+Tokenul și certificatul autorității private (CA) stau în `.pad/`. Le aduce `power.sh on` sau, separat, `./scripts/creds.sh`. Nu le pune pe GitHub: `.pad/` e ignorat de Git.
 
 ### În browser
 
-- un angajat: `$URL/employees/emp-j-001`
-- lista: `$URL/employees/?offset=0&limit=5`
-- un angajat venit din sursa XML: `$URL/employees/emp-x-002`
-
-Folosește `http://`, nu `https://`.
+Browserul nu trimite tokenul, deci adresa îți dă `401 unauthorized`. Așa arăți că API-ul nu mai e deschis oricui. Browserul va avertiza și despre certificat, pentru că nu cunoaște CA-ul privat.
 
 ### În terminal
 
 ```bash
-URL=http://ec2-....eu-north-1.compute.amazonaws.com     # adresa ta
+URL=https://ec2-....eu-north-1.compute.amazonaws.com     # adresa ta
+alias api='curl --cacert .pad/ca.crt -H "Authorization: Bearer $(cat .pad/token)"'
+
+# fără token: 401
+curl --cacert .pad/ca.crt -i $URL/employees/emp-j-001 | head -1
 
 # load balancing: rulează de câteva ori; X-Upstream se schimbă (dw-1, dw-2, dw-3)
-curl -si -H 'Cache-Control: no-cache' $URL/employees/emp-j-001 | grep X-Upstream
+api -si -H 'Cache-Control: no-cache' $URL/employees/emp-j-001 | grep X-Upstream
 
 # cache-ul Redis: de două ori la rând, FĂRĂ antetul de mai sus -> MISS, apoi HIT
-curl -si $URL/employees/emp-j-001 | grep -E 'X-Cache|Age'
-curl -si $URL/employees/emp-j-001 | grep -E 'X-Cache|Age'
+api -si $URL/employees/emp-j-001 | grep -E 'X-Cache|Age'
+api -si $URL/employees/emp-j-001 | grep -E 'X-Cache|Age'
 
 # XML în loc de JSON
-curl -H 'Accept: application/xml' $URL/employees/emp-j-001
+api -H 'Accept: application/xml' $URL/employees/emp-j-001
 
 # o modificare (scrisă în Cassandra), apoi citită înapoi
-curl -X POST -H 'Content-Type: application/json' --data '{"salary":12345}' $URL/employees/emp-j-001
-curl $URL/employees/emp-j-001
+api -X POST -H 'Content-Type: application/json' --data '{"salary":12345}' $URL/employees/emp-j-001
+api $URL/employees/emp-j-001
 ```
 
 `Cache-Control: no-cache` ocolește cache-ul intenționat, deci cu el vei vedea mereu `MISS`. Fără el, a doua cerere vine din Redis (`HIT`).
 
-### Testul automat (10 verificări, ~15 s)
+### Testul automat (13 verificări, ~20 s)
 
 ```bash
 ./scripts/smoke-cloud.sh $URL
 ```
 
-Trebuie să se termine cu `All 10 checks passed.`
+Trebuie să se termine cu `All 13 checks passed.` Trei verificări sunt de securitate:
+- fără token → 401;
+- o scriere cu token greșit → 401;
+- portul 80 nu răspunde.
 
 ### Demonstrația pentru prezentare (~2 min)
 
@@ -137,7 +146,7 @@ Containerele (ECS) și serviciile gestionate (baze de date AWS) nu sunt disponib
 
 ```
                         internet
-                           │  HTTP :80
+                           │  HTTPS :443 + token
                 ┌──────────▼──────────┐
                 │ edge                │  proxy-ul (punctul de intrare), Redis (cache),
                 │ 10.40.0.10          │  brokerul din Lab 1, ingest, 3 surse de date
@@ -153,7 +162,7 @@ Containerele (ECS) și serviciile gestionate (baze de date AWS) nu sunt disponib
                   └─────────────┘
 ```
 
-- **edge** (t4g.micro): singura accesibilă din internet, pe portul 80. Aici rulează proxy-ul smart din Lab 3 (cache, load balancing, health check, circuit breaker), Redis pentru cache, brokerul de mesaje din Lab 1, serviciul `ingest` și cele 3 surse care trimit angajații.
+- **edge** (t4g.micro): singura accesibilă din internet, doar pe portul 443 (HTTPS, cu token). Aici rulează proxy-ul smart din Lab 3 (cache, load balancing, health check, circuit breaker), Redis pentru cache, brokerul de mesaje din Lab 1, serviciul `ingest` și cele 3 surse care trimit angajații.
 - **dw-a** și **dw-b** (t4g.micro): cele 3 replici ale data warehouse-ului, pe două mașini diferite, ca sistemul să meargă și dacă una cade (demonstrat).
 - **db** (t4g.small, 2 GB): Cassandra, baza de date comună.
 
@@ -161,7 +170,12 @@ Toate tipurile sunt gratuite (free tier). Mașinile dw și db nu se pot accesa d
 
 ### Ce face Terraform (`infra/terraform/`)
 
-`terraform apply` creează **27 de resurse**: rețeaua privată (VPC), firewall-ul (security groups: din internet sunt deschise doar 80 și 22 pe edge), cele 4 mașini și rolul prin care GitHub are voie să facă deploy.
+`terraform apply` creează **29 de resurse**:
+- rețeaua privată (VPC);
+- firewall-ul (security groups): din internet e deschis doar portul 443 pe edge;
+- **EC2 Instance Connect Endpoint**, singura cale SSH, fără port 22 deschis spre internet;
+- cele 4 mașini;
+- rolul prin care GitHub are voie să facă deploy.
 
 Fiecare mașină se configurează singură la prima pornire (cloud-init): utilizatorul serviciilor, configurația fiecărui serviciu, Redis pe edge, Docker + Cassandra pe db. `terraform destroy` le șterge pe toate.
 
@@ -174,7 +188,7 @@ La fiecare push care modifică `Laborator4/` (sau `Laborator1/`):
 3. **deploy to AWS:** doar pe `main` și doar dacă 1 și 2 au trecut.
    - GitHub primește de la AWS acces temporar (OIDC), fără parole salvate în GitHub.
    - Compilează aplicația pentru serverele ARM.
-   - O copiază prin SSH, cu o cheie valabilă 60 de secunde.
+   - O copiază prin SSH, cu o cheie valabilă 60 de secunde, printr-un tunel al endpointului (portul 22 nu e deschis spre internet).
    - O instalează mașină cu mașină: dw-a, dw-b, edge.
    - La final rulează testul automat pe adresa publică.
 
@@ -188,7 +202,8 @@ Codul e același: același proxy, aceleași replici, aceleași garanții. Difere
 
 - rulează pe mașini virtuale AWS, nu în containere Docker pe laptop;
 - Cassandra are 1 nod, nu 3, pentru că 3 noduri nu încap pe mașinile gratuite (`docs/adr/0102`);
-- s-a adăugat `GET /version` (ce versiune rulează fiecare serviciu) și suportul pentru serviciile AWS gestionate (Keyspaces, ElastiCache), gata de folosit pe un cont plătit.
+- s-a adăugat `GET /version` (ce versiune rulează fiecare serviciu) și suportul pentru serviciile AWS gestionate (Keyspaces, ElastiCache), gata de folosit pe un cont plătit;
+- **lab4-v1.1 (după evaluare):** API-ul public e doar HTTPS și cere un token la fiecare cerere, iar SSH-ul nu mai e deschis spre internet (`docs/adr/0105`).
 
 ### Unde găsești restul
 

@@ -6,13 +6,17 @@
 [Unit]
 Description=PAD Lab 4 service %i
 Wants=network-online.target
-After=network-online.target
+# pad-secrets exists on edge only (elsewhere this ordering is ignored)
+After=network-online.target pad-secrets.service
 ConditionPathExists=/opt/pad/current/bin
 
 [Service]
 User=pad
 Group=pad
 EnvironmentFile=/etc/pad/%i.env
+# edge: PROXY_TOKEN, checked by the proxy and sent by the local clients
+# (ingest, source nodes); absent on the other instances
+EnvironmentFile=-/etc/pad/security.env
 # systemd does not expand variables in the program path: the shell does
 # ($$ is a literal $ for systemd)
 ExecStart=/bin/sh -c 'exec /opt/pad/current/bin/$${PAD_BIN} $${PAD_ARGS}'

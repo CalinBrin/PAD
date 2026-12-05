@@ -1,7 +1,7 @@
 #!/bin/bash
 # First boot of the PAD Lab 4 instance "${node}" (rendered by Terraform,
 # compute.tf): configuration files, service user, and what this role needs
-# (edge: Redis; db: Docker, swap, Cassandra). The application itself is
+# (edge: Redis, API token and HTTPS certificate; db: Docker, swap, Cassandra). The application itself is
 # installed afterwards by scripts/deploy.sh (or the CD job): pad-deploy.
 set -euxo pipefail
 
@@ -22,6 +22,10 @@ systemctl daemon-reload
 # (Valkey, the open-source continuation of Redis; redis6 on older images)
 if dnf install -y valkey; then svc=valkey; else dnf install -y redis6; svc=redis6; fi
 systemctl enable --now "$svc"
+# the API token and the HTTPS certificate of the proxy (again at every boot)
+dnf install -y openssl
+chmod 0755 /usr/local/bin/pad-secrets
+systemctl enable --now pad-secrets
 %{ endif ~}
 
 %{ if role == "db" ~}

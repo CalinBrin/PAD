@@ -11,6 +11,12 @@
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+# saved plans (terraform plan -out): the whole configuration and the state
+# of the resources, possibly sensitive values
+*.tfplan
+tfplan
 crash.log
 # release builds
 /dist/
+# credentials of the API in AWS (scripts/creds.sh): token and CA certificate
+/.pad/

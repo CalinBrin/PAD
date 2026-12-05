@@ -5,7 +5,7 @@
 # (files/pad-deploy.sh). The services run as plain binaries; scripts/deploy.sh
 # (or the CD job) copies a release over SSH and runs pad-deploy.
 #
-#   edge  10.40.0.10  smart proxy (public :80), Redis, broker of Lab 1, ingest, 3 source nodes
+#   edge  10.40.0.10  smart proxy (public HTTPS :443, bearer token), Redis, broker of Lab 1, ingest, 3 source nodes
 #   dw-a  10.40.0.11  dw-1 (:8000), dw-2 (:8001)
 #   dw-b  10.40.0.12  dw-3 (:8000)
 #   db    10.40.0.13  Cassandra 5 (one node, Docker container, systemd)
@@ -50,11 +50,15 @@ locals {
       env = local.common_env },
       { name = "proxy", bin = "proxy", health = "http://127.0.0.1:8081/version", versioned = true, args = "",
         env = merge(local.common_env, {
-          PROXY_ID           = "edge"
-          PROXY_LISTEN       = ":80"
-          PROXY_ADMIN_LISTEN = "127.0.0.1:8081"
-          PROXY_BACKENDS     = "dw-1=http://${local.ip["dw-a"]}:8000,dw-2=http://${local.ip["dw-a"]}:8001,dw-3=http://${local.ip["dw-b"]}:8000"
-          REDIS_ADDR         = "127.0.0.1:6379"
+          PROXY_ID            = "edge"
+          PROXY_TLS_LISTEN    = ":443" # public: HTTPS only, every request with the bearer token
+          PROXY_TLS_CERT      = "/etc/pad/tls/server.crt"
+          PROXY_TLS_KEY       = "/etc/pad/tls/server.key"
+          PROXY_REQUIRE_TOKEN = "true"         # PROXY_TOKEN comes from /etc/pad/security.env (pad-secrets)
+          PROXY_LISTEN        = "127.0.0.1:80" # plain HTTP for ingest and the source nodes, on this instance only
+          PROXY_ADMIN_LISTEN  = "127.0.0.1:8081"
+          PROXY_BACKENDS      = "dw-1=http://${local.ip["dw-a"]}:8000,dw-2=http://${local.ip["dw-a"]}:8001,dw-3=http://${local.ip["dw-b"]}:8000"
+          REDIS_ADDR          = "127.0.0.1:6379"
       }) },
       { name = "ingest", bin = "ingest", health = "", versioned = false, args = "",
       env = merge(local.common_env, { BROKER_ADDR = "127.0.0.1:7000", PROXY_URL = "http://127.0.0.1:80", INGEST_NAME = "ingest-1" }) },
@@ -97,6 +101,10 @@ locals {
         "/usr/local/bin/pad-deploy"        = file("${path.module}/files/pad-deploy.sh")
       },
       node == "db" ? { "/etc/systemd/system/pad-cassandra.service" = file("${path.module}/files/pad-cassandra.service") } : {},
+      node == "edge" ? {
+        "/usr/local/bin/pad-secrets"              = file("${path.module}/files/pad-secrets.sh")
+        "/etc/systemd/system/pad-secrets.service" = file("${path.module}/files/pad-secrets.service")
+      } : {},
       {
         for s in svcs : "/etc/pad/${s.name}.env" => join("\n", concat(
           [
@@ -122,11 +130,12 @@ resource "aws_instance" "node" {
   private_ip             = each.value
   vpc_security_group_ids = [aws_security_group.node[local.role[each.key]].id]
 
-  user_data = templatefile("${path.module}/files/cloud-init.sh.tftpl", {
+  # gzip: AWS accepts at most 16 KB of user data (cloud-init unpacks it)
+  user_data_base64 = base64gzip(templatefile("${path.module}/files/cloud-init.sh.tftpl", {
     node  = each.key
     role  = local.role[each.key]
     files = { for p, c in local.node_files[each.key] : p => base64encode(c) }
-  })
+  }))
   user_data_replace_on_change = true
 
   metadata_options {
@@ -145,6 +154,6 @@ resource "aws_instance" "node" {
     # user_data runs at the first boot only; later changes of the unit and of
     # pad-deploy reach the instances with each release (deploy/ in the archive),
     # and a newer AMI does not replace running instances
-    ignore_changes = [ami, user_data]
+    ignore_changes = [ami, user_data, user_data_base64]
   }
 }

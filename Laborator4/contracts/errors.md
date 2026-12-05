@@ -31,6 +31,7 @@ DW verifică `ctx` înainte de commit: o cerere la care proxy-ul a renunțat în
 
 | Status | `code` | Când |
 |---|---|---|
+| 401 | `unauthorized` | lipsește `Authorization: Bearer <token>` sau tokenul e greșit (doar când proxy-ul are `PROXY_TOKEN`); cererea nu ajunge la replici |
 | 502 | `bad_gateway` | conexiune refuzată/ruptă la toate încercările |
 | 503 | `no_backend` | nicio replică în rotație (toate scoase de health check sau cu breaker deschis) |
 | 504 | `upstream_timeout` | nicio încercare nu a răspuns în `UPSTREAM_TIMEOUT` |

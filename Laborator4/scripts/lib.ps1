@@ -14,6 +14,24 @@ $script:Curl = 'curl'
 if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) { $script:Curl = 'curl.exe' }
 
 $script:Utf8 = New-Object System.Text.UTF8Encoding($false)
+
+# Extra curl arguments of every Http call: empty for the local system
+# (docker compose); Use-ApiCreds fills them for the API in AWS.
+$script:HttpExtra = @()
+
+# Use-ApiCreds: Http trusts the private CA of the API in AWS and sends its
+# bearer token, both from .pad\ (scripts\creds.ps1). On Windows, curl.exe
+# (Schannel) also needs --ssl-no-revoke: a private CA publishes no revocation list.
+function Use-ApiCreds {
+    $dir = Join-Path (Get-Location) '.pad'
+    $ca = Join-Path $dir 'ca.crt'
+    $tok = Join-Path $dir 'token'
+    if (-not ((Test-Path $ca) -and (Test-Path $tok))) { throw 'no token or CA certificate: run scripts\creds.ps1' }
+    $script:ApiToken = (Get-Content -Raw $tok).Trim()
+    $script:ApiCa = $ca
+    $script:HttpExtra = @('--cacert', $ca, '-H', ('Authorization: Bearer ' + $script:ApiToken))
+    if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) { $script:HttpExtra += '--ssl-no-revoke' }
+}
 $script:TmpBody = [System.IO.Path]::GetTempFileName()
 
 function Now-Ms { (Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff') }
@@ -24,7 +42,7 @@ function Now-Iso { (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 # double quotes of JSON passed as a native argument.
 function Http {
     param([string]$Method, [string]$Url, [string]$Body = '', [hashtable]$Headers = @{})
-    $a = @('-s', '-i', '-X', $Method)
+    $a = @('-s', '-i', '-X', $Method) + $script:HttpExtra
     foreach ($k in $Headers.Keys) { $a += @('-H', ($k + ': ' + $Headers[$k])) }
     if ($Body -ne '') {
         [System.IO.File]::WriteAllText($script:TmpBody, $Body, $script:Utf8)

@@ -90,7 +90,16 @@ ln -sfn "$DIR" $ROOT/current.new && mv -T $ROOT/current.new $ROOT/current
 if [[ -d $DIR/deploy ]]; then
 	install -m 0644 "$DIR/deploy/pad@.service" /etc/systemd/system/pad@.service
 	install -m 0755 "$DIR/deploy/pad-deploy.sh" /usr/local/bin/pad-deploy
+	# edge (the node of the proxy): token and HTTPS certificate
+	if [[ " $PAD_SERVICES " == *" proxy "* && -f $DIR/deploy/pad-secrets.sh ]]; then
+		install -m 0755 "$DIR/deploy/pad-secrets.sh" /usr/local/bin/pad-secrets
+		install -m 0644 "$DIR/deploy/pad-secrets.service" /etc/systemd/system/pad-secrets.service
+	fi
 	systemctl daemon-reload
+fi
+if [[ -f /etc/systemd/system/pad-secrets.service ]]; then
+	systemctl enable --quiet pad-secrets
+	systemctl restart pad-secrets # keeps the token and the CA, issues the certificate again
 fi
 
 # 3. schema (waits for Cassandra, at most 5 minutes)

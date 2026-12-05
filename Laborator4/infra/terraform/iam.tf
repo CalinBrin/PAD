@@ -1,8 +1,9 @@
 # GitHub Actions (CD) deploys through OpenID Connect: no AWS secret is stored
 # in GitHub. Only a workflow running on the main branch of
 # var.github_repository can take the role, and the role can only find the
-# instances of this project and push a temporary SSH key (valid 60 s) to them
-# for the user ec2-user (EC2 Instance Connect).
+# instances of this project, push a temporary SSH key (valid 60 s) to them
+# for the user ec2-user and open an SSH tunnel (port 22 only) through the
+# Instance Connect endpoint of the project (EC2 Instance Connect).
 
 resource "aws_iam_openid_connect_provider" "github" {
   count          = var.create_github_oidc_provider ? 1 : 0
@@ -56,8 +57,18 @@ data "aws_iam_policy_document" "github_deploy" {
     }
   }
   statement {
+    sid       = "TunnelToSsh"
+    actions   = ["ec2-instance-connect:OpenTunnel"]
+    resources = [aws_ec2_instance_connect_endpoint.main.arn]
+    condition {
+      test     = "NumericEquals"
+      variable = "ec2-instance-connect:remotePort"
+      values   = ["22"]
+    }
+  }
+  statement {
     sid       = "FindInstances"
-    actions   = ["ec2:DescribeInstances"]
+    actions   = ["ec2:DescribeInstances", "ec2:DescribeInstanceConnectEndpoints"]
     resources = ["*"]
   }
 }

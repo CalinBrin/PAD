@@ -3,9 +3,12 @@ package httpx
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"time"
 
 	"pad-lab4/src/common/logx"
@@ -24,12 +27,38 @@ type Client struct {
 	Base   string
 	Format Format
 	From   string // the From header (name of the node)
+	Token  string // sent as "Authorization: Bearer <token>" when not empty
 	HTTP   *http.Client
 }
 
+// NewClient also reads, from the environment, what the proxy in AWS asks for:
+// PROXY_TOKEN (the bearer token) and PROXY_CA_FILE (the certificate
+// authority of its HTTPS certificate, for a base URL https://...). Both are
+// optional: the local proxy of docker compose needs neither.
 func NewClient(base string, f Format, timeout time.Duration) *Client {
-	return &Client{Base: base, Format: f, HTTP: &http.Client{Timeout: timeout,
-		Transport: &http.Transport{MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second}}}
+	tr := &http.Transport{MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second}
+	if file := logx.Env("PROXY_CA_FILE", ""); file != "" {
+		cfg, err := TLSConfigWithCA(file)
+		if err != nil {
+			panic(err) // a configuration error: the process cannot talk to the proxy
+		}
+		tr.TLSClientConfig = cfg
+	}
+	return &Client{Base: base, Format: f, Token: logx.Env("PROXY_TOKEN", ""),
+		HTTP: &http.Client{Timeout: timeout, Transport: tr}}
+}
+
+// TLSConfigWithCA trusts the certificates signed by the CA in file (PEM).
+func TLSConfigWithCA(file string) (*tls.Config, error) {
+	pem, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("PROXY_CA_FILE: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("PROXY_CA_FILE %s: no PEM certificate", file)
+	}
+	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}, nil
 }
 
 // Do sends method path with v encoded in the client format (v may be nil).
@@ -56,6 +85,9 @@ func (c *Client) Do(ctx context.Context, method, path string, v any, hdr map[str
 	}
 	if c.From != "" {
 		req.Header.Set("From", c.From)
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 	if id := logx.CorrelationID(ctx); id != "" {
 		req.Header.Set(logx.CorrelationHeader, id)

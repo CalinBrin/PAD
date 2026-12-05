@@ -16,7 +16,10 @@ function Describe([string]$Node, [string]$Field) {
     "$(& aws ec2 describe-instances --filters "Name=tag:Project,Values=$Project" "Name=tag:Node,Values=$Node" `
         'Name=instance-state-name,Values=pending,running,stopping,stopped' --query "Reservations[].Instances[].$Field" --output text)".Trim()
 }
-$P = 'http://' + (Describe 'edge' 'PublicDnsName')
+$P = 'https://' + (Describe 'edge' 'PublicDnsName')
+# the API needs the token and trusts the private CA (.pad\, scripts\creds.ps1)
+if (-not (Test-Path '.pad/token')) { & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'creds.ps1') | Out-Null }
+Use-ApiCreds
 $dwb = Describe 'dw-b' 'InstanceId'
 function Now { (Get-Date).ToUniversalTime().ToString('HH:mm:ss') }
 function Say([string]$Text) { $l = (Now) + '  ' + $Text; Write-Host $l; Add-Content -Path $Log -Value $l }

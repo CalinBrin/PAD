@@ -1,12 +1,13 @@
 """Server MCP pentru aplicația PAD Lab 4 (angajații din data warehouse).
 
 Claude Desktop (gazda) pornește acest fișier și vorbește cu el prin stdio.
-Fiecare instrument trimite o cerere HTTP la gateway, adică la proxy-ul smart
-de pe instanța edge din AWS. Serverul nu știe nimic de replicile DW sau de
+Fiecare instrument trimite o cerere HTTPS, cu tokenul API, la gateway, adică
+la proxy-ul smart de pe instanța edge din AWS. Serverul nu știe nimic de replicile DW sau de
 Cassandra: tot ce ajunge la ele trece prin proxy (cache, load balancing).
 """
 import logging
 import os
+import ssl
 import uuid
 from typing import Any
 
@@ -22,8 +23,14 @@ log = logging.getLogger("pad-mcp")
 # instanței edge se schimbă la fiecare `power.sh on`, deci vine din mediu
 # (register.sh o pune în configurația Claude Desktop).
 GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://localhost:8080").rstrip("/")
-# Gateway-ul nostru nu cere token; dacă ar cere, ar veni tot din mediu.
+# Gateway-ul cere la fiecare cerere "Authorization: Bearer <token>". Tokenul
+# vine din mediu (register.sh îl pune în configurația Claude Desktop), nu din cod.
 API_TOKEN = os.environ.get("API_TOKEN")
+# Certificatul HTTPS al gateway-ului e semnat de autoritatea (CA) privată a
+# proiectului: GATEWAY_CA e calea fișierului ei (.pad/ca.crt, scripts/creds.sh).
+# Fără GATEWAY_CA se folosesc autoritățile publice ale sistemului.
+GATEWAY_CA = os.environ.get("GATEWAY_CA")
+TLS_VERIFY = ssl.create_default_context(cafile=GATEWAY_CA) if GATEWAY_CA else True
 
 mcp = MCPServer("PAD Employees")
 
@@ -39,7 +46,7 @@ async def call_gateway(method: str, path: str, **kwargs: Any) -> Any:
     headers.update(kwargs.pop("headers", {}))
     log.info("%s %s%s", method, GATEWAY_URL, path)
     try:
-        async with httpx2.AsyncClient(base_url=GATEWAY_URL, headers=headers, timeout=30) as client:
+        async with httpx2.AsyncClient(base_url=GATEWAY_URL, headers=headers, timeout=30, verify=TLS_VERIFY) as client:
             response = await client.request(method, path, **kwargs)
             response.raise_for_status()
             if not response.content:

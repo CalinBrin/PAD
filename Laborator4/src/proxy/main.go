@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
@@ -73,20 +74,56 @@ func main() {
 	}
 	go hc.Run(ctx)
 
-	ln, err := net.Listen("tcp", logx.Env("PROXY_LISTEN", ":8080"))
-	if err != nil {
-		log.Error("listen", "error", err)
+	// Authentication: with PROXY_TOKEN set, every request needs
+	// "Authorization: Bearer <token>" (in AWS the token is generated on the
+	// edge instance, /etc/pad/security.env). PROXY_REQUIRE_TOKEN makes the
+	// proxy refuse to start without a token, so that a configuration error
+	// cannot expose the API.
+	var handler http.Handler = p
+	token := logx.Env("PROXY_TOKEN", "")
+	if token != "" {
+		handler = proxy.RequireToken(token, p)
+	} else if logx.EnvBool("PROXY_REQUIRE_TOKEN", false) {
+		log.Error("PROXY_REQUIRE_TOKEN is set but PROXY_TOKEN is empty")
 		os.Exit(1)
+	} else {
+		log.Warn("PROXY_TOKEN not set: the API accepts requests without authentication (local runs only)")
 	}
-	lim := &proxy.LimitListener{Listener: ln, MaxPerClient: logx.EnvInt("MAX_CONNS_PER_CLIENT", 100), Reg: reg}
+
+	maxPerClient := logx.EnvInt("MAX_CONNS_PER_CLIENT", 100)
+	listen := func(addr string) *proxy.LimitListener {
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			log.Error("listen", "addr", addr, "error", err)
+			os.Exit(1)
+		}
+		return &proxy.LimitListener{Listener: ln, MaxPerClient: maxPerClient, Reg: reg}
+	}
+	lim := listen(logx.Env("PROXY_LISTEN", ":8080"))
+	public := lim // the listener of the clients (shown by GET /proxy/clients)
+
+	// TLS: PROXY_TLS_LISTEN (the public port 443 in AWS) serves the same
+	// handler over HTTPS with the certificate PROXY_TLS_CERT / PROXY_TLS_KEY.
+	// PROXY_LISTEN then serves the services on the same instance only
+	// (127.0.0.1:80), still with the token.
+	var tlsLn net.Listener
+	if addr := logx.Env("PROXY_TLS_LISTEN", ""); addr != "" {
+		cert, err := tls.LoadX509KeyPair(logx.Env("PROXY_TLS_CERT", ""), logx.Env("PROXY_TLS_KEY", ""))
+		if err != nil {
+			log.Error("TLS certificate", "error", err)
+			os.Exit(1)
+		}
+		public = listen(addr) // the per-client connection limit applies before the handshake
+		tlsLn = tls.NewListener(public, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+	}
 	srv := &http.Server{
-		Handler:           httpx.Middleware(log, p),
+		Handler:           httpx.Middleware(log, handler),
 		ReadHeaderTimeout: 5 * time.Second,
 		// client connections are kept open (HTTP/1.1 keep-alive) between requests
 		IdleTimeout:    logx.EnvDuration("CLIENT_IDLE_TIMEOUT", 120*time.Second),
 		MaxHeaderBytes: 64 << 10,
 	}
-	admin := &http.Server{Addr: logx.Env("PROXY_ADMIN_LISTEN", ":8081"), Handler: p.AdminHandler(lim), ReadHeaderTimeout: 5 * time.Second}
+	admin := &http.Server{Addr: logx.Env("PROXY_ADMIN_LISTEN", ":8081"), Handler: p.AdminHandler(public), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = admin.ListenAndServe() }()
 	go func() {
 		<-ctx.Done()
@@ -99,8 +136,18 @@ func main() {
 	for _, b := range backends {
 		names = append(names, b.Name+"="+b.URL.String())
 	}
-	log.Info("proxy listening", "event", "started", "addr", ln.Addr().String(), "admin", admin.Addr,
-		"backends", names, "algorithm", pool.Algorithm(), "cache", p.CacheEnabled())
+	tlsAddr := ""
+	if tlsLn != nil {
+		tlsAddr = tlsLn.Addr().String()
+		go func() {
+			if err := srv.Serve(tlsLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("TLS server failed", "error", err)
+				os.Exit(1)
+			}
+		}()
+	}
+	log.Info("proxy listening", "event", "started", "addr", lim.Addr().String(), "tls_addr", tlsAddr, "admin", admin.Addr,
+		"backends", names, "algorithm", pool.Algorithm(), "cache", p.CacheEnabled(), "auth", token != "")
 	if err := srv.Serve(lim); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("server failed", "error", err)
 		os.Exit(1)

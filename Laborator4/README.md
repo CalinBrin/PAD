@@ -6,7 +6,7 @@ Sistemul din **Lab 3** (proxy smart + 3 replici data warehouse + Cassandra + Red
 
 | Sarcina (enunț „Proiectul Nr. 3”) | Punctaj | Ce am făcut |
 |---|---|---|
-| **Opțiunea 2:** migrarea proiectului în Cloud: instanțe virtuale, aplicațiile copiate și pornite, reverse proxy, diagramă | 8 | 4 instanțe EC2 în `eu-north-1`; serviciile rulează ca unități systemd; proxy-ul smart din Lab 3 e reverse proxy-ul public (portul 80); diagramele mai jos |
+| **Opțiunea 2:** migrarea proiectului în Cloud: instanțe virtuale, aplicațiile copiate și pornite, reverse proxy, diagramă | 8 | 4 instanțe EC2 în `eu-north-1`; serviciile rulează ca unități systemd; proxy-ul smart din Lab 3 e reverse proxy-ul public (HTTPS pe 443, cu token); diagramele mai jos |
 | **CI/CD** | +1 | `.github/workflows/lab4.yml` (în rădăcina repo-ului): build + toate testele (inclusiv pe Cassandra reală) la fiecare push/PR; pe `main`, doar dacă au trecut, deploy pe EC2 + smoke test. Fără secrete în GitHub (OIDC) |
 | **IaC** (automatizarea provizionării) | +1 | `infra/terraform/`: rețea, firewall, 4 instanțe configurate complet la prima pornire (cloud-init), rolul pentru GitHub. `terraform apply` ridică totul, `terraform destroy` șterge totul |
 | Înlocuirea VM-urilor cu containere (ECS) | +1 | nu: ECS nu e disponibil pe AWS Free plan (ADR 0102) |
@@ -19,12 +19,13 @@ Precondiția „Executați proiectul Nr. 2” = Lab 3 din acest repository (`../
 
 ```mermaid
 flowchart LR
-    C[clienți: curl, client CLI, loadgen] -->|HTTP :80| P
-    GH[GitHub Actions<br/>job deploy] -.->|SSH :22, cheie de 60 s<br/>EC2 Instance Connect| EDGE
+    C[clienți: curl, client CLI, loadgen, MCP] -->|HTTPS :443<br/>Authorization: Bearer| P
+    GH[GitHub Actions<br/>job deploy] -.->|tunel SSH prin API, cheie de 60 s<br/>EC2 Instance Connect Endpoint| EICE
 
     subgraph AWS["AWS eu-north-1, VPC 10.40.0.0/16, subnet public 10.40.0.0/24"]
+        EICE[EC2 Instance Connect Endpoint<br/>singura cale SSH] -.->|:22| EDGE & DWA & DWB & DB
         subgraph EDGE["edge 10.40.0.10 (t4g.micro)"]
-            P[proxy smart :80<br/>cache, LB, health check,<br/>breaker, registru]
+            P[proxy smart :443 TLS + token<br/>cache, LB, health check,<br/>breaker, registru]
             R[(Redis / Valkey<br/>127.0.0.1:6379)]
             B[(broker Lab 1<br/>127.0.0.1:7000)]
             I[ingest]
@@ -51,12 +52,17 @@ flowchart LR
 
 | Instanța | Tip | Ce rulează | Accesibilă din |
 |---|---|---|---|
-| `edge` | t4g.micro (1 GB) | proxy (`:80` public), Redis local, broker Lab 1, ingest, cele 3 noduri sursă | internet: doar 80 (clienți) și 22 (deploy) |
-| `dw-a` | t4g.micro | `dw-1` (:8000), `dw-2` (:8001) | doar `edge` (security group) |
-| `dw-b` | t4g.micro | `dw-3` (:8000) | doar `edge` |
-| `db` | t4g.small (2 GB + 2 GB swap) | Cassandra 5, un nod, container Docker sub systemd | doar `dw-a`, `dw-b` (CQL) și `edge` (SSH) |
+| `edge` | t4g.micro (1 GB) | proxy (`:443` public, HTTPS + token), Redis local, broker Lab 1, ingest, cele 3 noduri sursă | internet: **doar 443**; SSH doar prin Instance Connect Endpoint |
+| `dw-a` | t4g.micro | `dw-1` (:8000), `dw-2` (:8001) | doar `edge` (security group); SSH prin endpoint |
+| `dw-b` | t4g.micro | `dw-3` (:8000) | doar `edge`; SSH prin endpoint |
+| `db` | t4g.small (2 GB + 2 GB swap) | Cassandra 5, un nod, container Docker sub systemd | doar `dw-a`, `dw-b` (CQL); SSH prin endpoint |
 
 Enunțul permite între 2 și M instanțe (M = numărul instanțelor serviciilor; la noi ~12). Am ales 4: replicile DW stau pe **două** mașini diferite, ca sistemul să supraviețuiască opririi unei mașini întregi (demonstrat, `docs/evidence/cloud-instance-down.log`), iar Cassandra are mașina ei, cu memorie mai multă. Toate tipurile sunt eligibile free tier.
+
+**Securitatea intrărilor (lab4-v1.1, ADR 0105).**
+- **API-ul:** doar HTTPS, iar fiecare cerere are nevoie de `Authorization: Bearer <token>`; altfel răspunsul e `401`. Tokenul, o autoritate de certificare privată și certificatul serverului sunt generate pe `edge` (`pad-secrets`); certificatul se reemite la fiecare pornire, pentru noua adresă.
+- **SSH:** niciun port 22 deschis spre internet. Accesul trece printr-un EC2 Instance Connect Endpoint (tunel prin API-ul AWS, drept IAM `OpenTunnel` + cheie de 60 s).
+- **Clienții:** `scripts/creds.sh` aduce `ca.crt` și tokenul în `.pad/` (ignorat de Git).
 
 **Față de Lab 3** codul e același (același proxy, aceleași replici, aceleași garanții); se schimbă doar unde și cum rulează. Diferențe: Cassandra are **un nod** (3 noduri nu încap pe instanțele gratuite; ADR 0102), iar serviciile sunt binare Linux/arm64 sub systemd, nu containere (ADR 0103). Detalii și diagrama livrării: `docs/diagrams.md`.
 
@@ -67,12 +73,14 @@ src/, tests/, contracts/   codul și testele din Lab 3 (modul pad-lab4), plus:
   src/datawarehouse/store/keyspaces.go   conexiunea la Amazon Keyspaces (pentru un cont care o permite)
   src/proxy/cache (WithTLS)              Redis prin TLS (ElastiCache)
   GET /version                           build-ul fiecărui proces (deploy-ul îl verifică)
-  tests/unit/cloud_test.go               testele pentru cele de mai sus
+  src/proxy/proxy/auth.go                tokenul bearer verificat de proxy; TLS în src/proxy/main.go
+  tests/unit/cloud_test.go, security_test.go   testele pentru cele de mai sus
 infra/terraform/           IaC: main, network, compute, iam, budget, outputs
-  files/                   cloud-init, unitatea systemd pad@.service, pad-deploy, pad-cassandra.service
-scripts/                   build, deploy, smoke-cloud, demo-cloud, power (.sh și .ps1)
+  files/                   cloud-init, unitatea systemd pad@.service, pad-deploy, pad-cassandra.service,
+                           pad-secrets (token, CA, certificat HTTPS pe edge)
+scripts/                   build, deploy, smoke-cloud, demo-cloud, power, creds, ssh-lib (.sh și .ps1)
 mcp-server/                bonus: server MCP (Python) pentru Claude Desktop
-docs/                      adr/ (0101-0104), diagrams.md, runbook.md, evidence/
+docs/                      adr/ (0101-0105), diagrams.md, runbook.md, evidence/
 ../.github/workflows/lab4.yml   CI/CD (GitHub îl citește doar din rădăcina repository-ului)
 docker-compose*.yml        rularea locală, ca în Lab 3
 ```
@@ -83,34 +91,36 @@ Brokerul e construit din `../Laborator1`, deci scripturile se rulează din repos
 
 ### În AWS (prima dată)
 
-Necesită: un cont AWS (Free plan e suficient), **AWS CLI**, **Terraform** ≥ 1.6, **Go** ≥ 1.24, **ssh**. Pe Windows: `winget install Amazon.AWSCLI Hashicorp.Terraform GoLang.Go`; OpenSSH e inclus în Windows 10+.
+Necesită: un cont AWS (Free plan e suficient), **AWS CLI v2**, **Terraform** ≥ 1.6, **Go** ≥ 1.24, **ssh**. Pe Windows: `winget install Amazon.AWSCLI Hashicorp.Terraform GoLang.Go`; OpenSSH e inclus în Windows 10+.
 
 ```bash
 aws configure                        # cheile unui utilizator IAM, regiunea eu-north-1
 cd infra/terraform
 terraform init
-terraform apply                      # ~2 min: rețea, firewall, 4 instanțe, rol GitHub
+terraform apply                      # ~5 min: rețea, firewall, endpoint SSH, 4 instanțe, rol GitHub
 cd ../..
-./scripts/deploy.sh                  # build, copiere prin SSH, instalare nod cu nod, smoke test
+./scripts/deploy.sh                  # build, copiere prin SSH, instalare nod cu nod, token + CA în .pad/, smoke test
 ```
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1     # Windows
 ```
 
-La final `deploy.sh` afișează URL-ul public (și `terraform output url`). Pași detaliați, verificări, depanare și costuri: `docs/runbook.md`.
+La final `deploy.sh` afișează URL-ul public (`https://...`); tokenul și CA-ul sunt în `.pad/`. Pași detaliați, verificări, depanare și costuri: `docs/runbook.md`.
 
 ### Verificări și demonstrații
 
 ```bash
-./scripts/smoke-cloud.sh http://<edge>     # 10 verificări prin URL-ul public (~15 s)
+./scripts/creds.sh                         # .pad/ca.crt și .pad/token (o dată, sau după recrearea lui edge)
+./scripts/smoke-cloud.sh https://<edge>    # 13 verificări prin URL-ul public (~20 s)
 ./scripts/demo-cloud.sh                    # oprește instanța dw-b sub trafic, apoi o pornește (~2 min)
 ```
 
 | Ce arată | Dovada |
 |---|---|
-| Sistemul din Lab 3 funcționează în cloud: round robin pe 3 replici, cache MISS/HIT, JSON/XML, scriere cu idempotență, sursa prin brokerul Lab 1 | `docs/evidence/cloud-smoke.log` (10/10) |
-| O **mașină virtuală întreagă** oprită (`aws ec2 stop-instances dw-b`) sub trafic: 146 de cereri, **toate 200**; 2 reîncercate automat pe altă replică în momentul opririi; `dw-3` revine singur după pornire | `docs/evidence/cloud-instance-down.log` |
+| Sistemul din Lab 3 funcționează în cloud: round robin pe 3 replici, cache MISS/HIT, JSON/XML, scriere cu idempotență, sursa prin brokerul Lab 1; doar HTTPS cu token (fără token: 401; portul 80 închis) | `docs/evidence/cloud-smoke.log` (13/13) |
+| O **mașină virtuală întreagă** oprită (`aws ec2 stop-instances dw-b`) sub trafic, prin HTTPS cu token: 102 cereri, **toate 200**; 2 reîncercate automat pe altă replică în momentul opririi; `dw-3` revine singur după pornire (lab4-v1.0: 146 de cereri, toate 200) | `docs/evidence/cloud-instance-down.log` |
 | Deploy-ul automat la push pe `main` (CI verde → CD) | `docs/evidence/ci-cd-run.md` |
+| Intrările protejate: din internet doar 443; 22 și 80 închise; certificat verificat cu CA-ul proiectului; fără token 401; regulile security group-urilor | `docs/evidence/security-v1.1.log` |
 
 ### Local (fără cloud)
 
@@ -142,8 +152,13 @@ flowchart LR
     ROLL --> SMOKE[smoke test pe URL-ul public]
 ```
 
-- **Fără secrete în GitHub.** Rolul IAM are încredere doar în `repo:CalinBrin/PAD:ref:refs/heads/main` și poate doar găsi instanțele proiectului și pune o cheie SSH publică valabilă **60 de secunde** pentru `ec2-user` (EC2 Instance Connect). Cheia e generată la fiecare rulare.
+- **Fără secrete în GitHub.** Rolul IAM are încredere doar în `repo:CalinBrin/PAD:ref:refs/heads/main`. Poate doar:
+  - să găsească instanțele proiectului;
+  - să pună o cheie SSH publică valabilă **60 de secunde** pentru `ec2-user`;
+  - să deschidă un tunel spre portul 22 prin endpointul proiectului (EC2 Instance Connect).
+
+  Cheia e generată la fiecare rulare. Tokenul API și CA-ul sunt citite de pe `edge` prin același tunel, doar pentru smoke test.
 - **Livrare fără întrerupere.** `pad-deploy` repornește serviciile unui nod **unul câte unul** și trece la următorul doar după ce cel repornit răspunde cu noua versiune (`GET /version`). Proxy-ul servește între timp din celelalte replici.
 - **Rollback automat.** Dacă un serviciu nu pornește, nodul revine la versiunea anterioară, iar deploy-ul se oprește înainte de nodurile următoare.
 
-Decizii, cu alternativele comparate: `docs/adr/0101` (AWS), `0102` (servicii gestionate pe Free plan), `0103` (VM-uri cu systemd, livrare prin SSH), `0104` (Terraform + CI/CD).
+Decizii, cu alternativele comparate: `docs/adr/0101` (AWS), `0102` (servicii gestionate pe Free plan), `0103` (VM-uri cu systemd, livrare prin SSH), `0104` (Terraform + CI/CD), `0105` (HTTPS cu token, SSH fără port deschis).

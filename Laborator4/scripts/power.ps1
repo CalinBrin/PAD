@@ -1,10 +1,11 @@
 # Pauses or resumes the whole system in AWS without deleting anything, like
 # power.sh:
 #   off     stops the 4 EC2 instances (disks stay: ~0.10 USD/day)
-#   on      starts them, waits until the application answers, prints its address
+#   on      starts them, fetches the API token and CA (creds.ps1), waits until
+#           the application answers (HTTPS), prints its address
 #   status  state and address of each instance
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\power.ps1 on|off|status
-# Needs only the AWS CLI (aws configure).
+# Needs the AWS CLI v2 (aws configure) and OpenSSH (creds.ps1).
 param([ValidateSet('on', 'off', 'status')][string]$Action = 'status')
 $ErrorActionPreference = 'Continue'
 if (-not $env:AWS_REGION) { $env:AWS_REGION = 'eu-north-1' }
@@ -27,11 +28,17 @@ function Show-Status {
 function Url {
     $dns = "$(& aws ec2 describe-instances --filters "Name=tag:Project,Values=$Project" 'Name=tag:Node,Values=edge' `
         'Name=instance-state-name,Values=running' --query 'Reservations[].Instances[].PublicDnsName' --output text)".Trim()
-    if ($dns) { return "http://$dns" } return ''
+    if ($dns) { return "https://$dns" } return ''
 }
-function Code([string]$U) { "$(& $Curl -s -o NUL -w '%{http_code}' --max-time 5 "$U/employees/emp-j-001" 2>$null)" }
-if (-not ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows)) {
-    function Code([string]$U) { "$(& $Curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$U/employees/emp-j-001" 2>$null)" }
+$Pad = Join-Path (Split-Path -Parent $PSScriptRoot) '.pad'
+# Code: HTTP status of GET /employees/emp-j-001 with the token (000: no answer)
+function Code([string]$U) {
+    $tok = ''
+    if (Test-Path (Join-Path $Pad 'token')) { $tok = (Get-Content -Raw (Join-Path $Pad 'token')).Trim() }
+    $null_ = '/dev/null'
+    $a = @('-s', '-w', '%{http_code}', '--max-time', '5', '--cacert', (Join-Path $Pad 'ca.crt'), '-H', "Authorization: Bearer $tok")
+    if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) { $null_ = 'NUL'; $a += '--ssl-no-revoke' }
+    "$(& $Curl @a -o $null_ "$U/employees/emp-j-001" 2>$null)"
 }
 
 switch ($Action) {
@@ -73,6 +80,8 @@ switch ($Action) {
         & aws ec2 wait instance-running --instance-ids @all
         Show-Status
         $u = Url
+        Write-Host 'fetching the API token and the CA certificate (creds.ps1)...'
+        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'creds.ps1')
         Write-Host "waiting for the application at $u (Cassandra starts in ~1-2 min)..."
         for ($i = 0; $i -lt 60; $i++) {
             if ((Code $u) -eq '200') { Write-Host "ON: $u/employees/emp-j-001" -ForegroundColor Green; exit 0 }
@@ -84,6 +93,9 @@ switch ($Action) {
     'status' {
         Show-Status
         $u = Url
-        if ($u) { Write-Host ("application: $u (GET /employees/emp-j-001 -> HTTP " + (Code $u) + ')') } else { Write-Host 'application: off' }
+        if ($u) {
+            Write-Host ("application: $u (GET /employees/emp-j-001 with the token -> HTTP " + (Code $u) + ')')
+            if (-not (Test-Path (Join-Path $Pad 'token'))) { Write-Host '  no token yet: scripts\creds.ps1' }
+        } else { Write-Host 'application: off' }
     }
 }

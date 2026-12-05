@@ -2,7 +2,10 @@
 copil, protocol pe stdio), cere lista instrumentelor și apelează fiecare
 instrument prin gateway.
 
-    GATEWAY_URL=http://<edge> uv run test_client.py
+    GATEWAY_URL=https://<edge> uv run test_client.py
+
+Tokenul și CA-ul vin din API_TOKEN / GATEWAY_CA sau din ../.pad/
+(../scripts/creds.sh).
 """
 import asyncio
 import json
@@ -14,6 +17,7 @@ from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 
 SERVER = Path(__file__).with_name("server.py")
+PAD = Path(__file__).resolve().parent.parent / ".pad"
 TEST_ID = "emp-mcp-test"
 
 
@@ -25,10 +29,12 @@ def show(title: str, result) -> None:
 
 async def main() -> int:
     if not os.environ.get("GATEWAY_URL"):
-        print("setează GATEWAY_URL, de exemplu GATEWAY_URL=http://ec2-....compute.amazonaws.com", file=sys.stderr)
+        print("setează GATEWAY_URL, de exemplu GATEWAY_URL=https://ec2-....compute.amazonaws.com", file=sys.stderr)
         return 2
-    params = StdioServerParameters(command=sys.executable, args=[str(SERVER)],
-                                   env={"GATEWAY_URL": os.environ["GATEWAY_URL"]})
+    token = os.environ.get("API_TOKEN") or (PAD / "token").read_text().strip()
+    env = {"GATEWAY_URL": os.environ["GATEWAY_URL"],
+           "GATEWAY_CA": os.environ.get("GATEWAY_CA") or str(PAD / "ca.crt")}
+    params = StdioServerParameters(command=sys.executable, args=[str(SERVER)], env=env | {"API_TOKEN": token})
     failures = 0
     async with Client(params) as client:
         tools = await client.list_tools()
@@ -54,6 +60,13 @@ async def main() -> int:
         result = await client.call_tool("get_employee", {"employee_id": "nu-exista"})
         show("get_employee(nu-exista), trebuie 404", result)
         if not result.is_error or "404" not in str(result.content):
+            failures += 1
+
+    # fără token, gateway-ul refuză orice cerere
+    async with Client(StdioServerParameters(command=sys.executable, args=[str(SERVER)], env=env)) as client:
+        result = await client.call_tool("get_employee", {"employee_id": "emp-j-001"})
+        show("get_employee fără API_TOKEN, trebuie 401", result)
+        if not result.is_error or "401" not in str(result.content):
             failures += 1
 
     print(f"\n{'toate apelurile au mers' if failures == 0 else f'{failures} apeluri au eșuat'}")
